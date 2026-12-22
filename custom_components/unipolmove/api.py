@@ -393,19 +393,21 @@ class UnipolMoveApiClient:
         except (aiohttp.ClientError, TimeoutError) as err:
             raise UnipolMoveConnectionError(f"Connection error during login: {err}") from err
 
-    async def _async_ensure_session(self, *, force_login: bool = False) -> tuple[GatewayConfig, SessionCookies]:
-        """Ensure gateway headers and authenticated cookies are loaded."""
+    async def _async_ensure_session(
+        self, *, expired: SessionCookies | None = None
+    ) -> tuple[GatewayConfig, SessionCookies]:
+        """Ensure gateway headers and authenticated cookies are loaded.
+
+        Pass the cookies a rejected request was sent with as `expired`: only the first
+        caller signs in again, the others reuse the session it obtained.
+        """
         async with self._auth_lock:
             gateway = await self._async_ensure_gateway_config()
-            if force_login or self._cookies is None:
+            if self._cookies is None or self._cookies is expired:
                 cookies = await self.async_login()
             else:
                 cookies = self._cookies
             return gateway, cookies
-
-    async def async_ensure_authenticated(self) -> None:
-        """Ensure gateway configuration and session cookies are ready before fanning out."""
-        await self._async_ensure_session()
 
     async def _async_request(
         self,
@@ -423,7 +425,7 @@ class UnipolMoveApiClient:
         timeout: aiohttp.ClientTimeout = _DEFAULT_TIMEOUT,
     ) -> Any:
         """Perform an authenticated API request with automatic re-login on session expiry."""
-        gateway, _ = await self._async_ensure_session()
+        gateway, used_cookies = await self._async_ensure_session()
         url = f"{self._base_url}{path}"
         headers = self._build_api_headers(
             path, gateway, accept=accept, referer=referer, extra_headers=extra_headers
@@ -454,7 +456,7 @@ class UnipolMoveApiClient:
                         method,
                         path,
                     )
-                    await self._async_ensure_session(force_login=True)
+                    await self._async_ensure_session(expired=used_cookies)
                     return await self._async_request(
                         method,
                         path,
@@ -484,7 +486,7 @@ class UnipolMoveApiClient:
                             status=resp.status,
                         )
                     if raw_bytes.lstrip().startswith(b"<") and retry_on_auth:
-                        await self._async_ensure_session(force_login=True)
+                        await self._async_ensure_session(expired=used_cookies)
                         return await self._async_request(
                             method,
                             path,
@@ -506,7 +508,7 @@ class UnipolMoveApiClient:
                             method,
                             path,
                         )
-                        await self._async_ensure_session(force_login=True)
+                        await self._async_ensure_session(expired=used_cookies)
                         return await self._async_request(
                             method,
                             path,

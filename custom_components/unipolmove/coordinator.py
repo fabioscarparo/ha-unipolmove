@@ -1149,11 +1149,11 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
         """Fetch latest contract, movement, invoice, and alert data concurrently."""
         started = time.monotonic()
         try:
-            # Authenticate once before fanning out so concurrent requests reuse cookies
-            await self.api.async_ensure_authenticated()
+            # Fetch the contract first: if the session expired since the last poll (or the
+            # password changed), it is renewed (or rejected) once, before fanning out
+            details = await self.api.async_get_contract_details(self.contract_id)
 
             async def _fetch_profile_branch() -> tuple[
-                dict[str, Any],
                 dict[str, Any],
                 list[dict[str, Any]],
                 list[dict[str, Any]],
@@ -1161,13 +1161,12 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
                 list[dict[str, Any]],
                 dict[str, list[dict[str, Any]]],
             ]:
-                details_res, profile_res = await asyncio.gather(
-                    self.api.async_get_contract_details(self.contract_id),
-                    self.api.async_get_contract_profile(self.contract_id),
+                profile_res = await self.api.async_get_contract_profile(
+                    self.contract_id
                 )
                 raw_devices = (
                     profile_res.get("dispositivi")
-                    or details_res.get("dispositivi")
+                    or details.get("dispositivi")
                     or []
                 )
                 plates = [
@@ -1245,7 +1244,6 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
                     _fetch_tracking(),
                 )
                 return (
-                    details_res,
                     profile_res,
                     services_res,
                     unpaid_res,
@@ -1256,7 +1254,6 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
 
             (
                 (
-                    details,
                     profile,
                     raw_services,
                     unpaid_cards,

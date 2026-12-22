@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Significantly reduce integration startup and refresh time by running contract, aggregate cost, movement, anomaly, invoice, service, card, and support ticket requests concurrently with `asyncio.gather` instead of sequentially.
+- Fetch multi-page movement histories concurrently (bounded to 4 parallel requests after page 1) and run split 6-month fallback queries in parallel while preserving exact chronological order.
+- Stop triggering redundant `POST /login` re-authentication loops when optional or account-type-specific endpoints return HTTP 403, skip credit-card alert requests on IBAN/SDD-only accounts, recognize top-level FNC invoice payloads (`fattureFNCAnnoList`) without falling through to business fallbacks, and apply a tighter 15-second timeout to optional endpoints.
+
 ## 1.0.0
 
 Initial release of the UnipolMove Home Assistant integration and bundled Lovelace card.

@@ -433,6 +433,98 @@ class TestUnipolMoveApiClient(unittest.TestCase):
         offsets = [call[2]["params"]["offset"] for call in session.calls[2:]]
         self.assertEqual(offsets, ["1", "2", "3"])
 
+    def test_optional_403_does_not_relogin_and_fnc_invoices_return_immediately(self) -> None:
+        session = _FakeSession(
+            [
+                _FakeResponse(200, SAMPLE_ENV),
+                _FakeResponse(
+                    200,
+                    {},
+                    cookies={"MRHSession": "mrh-fast", "LastMRH_Session": "last-fast"},
+                ),
+                # Optional endpoint returns 403 Forbidden (permission denied, not session expiry)
+                _FakeResponse(403, {"message": "Forbidden"}),
+                # Invoices v3 returns top-level FNC structure -> must stop immediately without fallbacks
+                _FakeResponse(
+                    200,
+                    {
+                        "fattureFNCAnnoList": [
+                            {
+                                "anno": 2026,
+                                "fattureFNCMese": {
+                                    "invoices": [{"invoiceNumber": "FNC-1", "invoiceAmount": "12,00"}]
+                                },
+                            }
+                        ]
+                    },
+                ),
+            ]
+        )
+        client = API_MOD.UnipolMoveApiClient("user@example.com", "secret", session)
+
+        async def _run():
+            cards = await client.async_get_payment_cards()
+            invs = await client.async_get_invoices("P0001")
+            return cards, invs
+
+        cards, invs = asyncio.run(_run())
+        self.assertEqual(cards, [])
+        self.assertIn("fattureFNCAnnoList", invs)
+        # Only 1 login call (no redundant re-login on optional 403) and 1 invoice call
+        login_calls = [c for c in session.calls if c[1].endswith("/login")]
+        self.assertEqual(len(login_calls), 1)
+        inv_calls = [c for c in session.calls if "fatture" in c[1]]
+        self.assertEqual(len(inv_calls), 1)
+
+    def test_parallel_movement_pagination_preserves_page_order(self) -> None:
+        class _AsyncDelayedSession:
+            def __init__(self) -> None:
+                self.active = 0
+                self.max_active = 0
+
+            def get(self, url: str, **kwargs: Any) -> _FakeResponse:
+                return _FakeResponse(200, SAMPLE_ENV)
+
+            def post(self, url: str, **kwargs: Any) -> _FakeResponse:
+                return _FakeResponse(
+                    200, {}, cookies={"MRHSession": "mrh-c", "LastMRH_Session": "last-c"}
+                )
+
+            def request(self, method: str, url: str, **kwargs: Any) -> Any:
+                page_num = int(kwargs["params"]["offset"])
+                outer = self
+
+                class _Ctx:
+                    async def __aenter__(self) -> _FakeResponse:
+                        outer.active += 1
+                        outer.max_active = max(outer.max_active, outer.active)
+                        await asyncio.sleep(0.02)
+                        return _FakeResponse(
+                            200,
+                            {
+                                "paginazione": {"totaleElementi": "8"},
+                                "listaMovimenti": [
+                                    {"id": f"p{page_num}-a"},
+                                    {"id": f"p{page_num}-b"},
+                                ],
+                            },
+                        )
+
+                    async def __aexit__(self, *exc: Any) -> None:
+                        outer.active -= 1
+
+                return _Ctx()
+
+        session = _AsyncDelayedSession()
+        client = API_MOD.UnipolMoveApiClient("user@example.com", "secret", session)
+        items, _ = asyncio.run(client.async_get_all_movements("P0001", batch_size=100))
+        self.assertEqual(
+            [m["id"] for m in items],
+            ["p1-a", "p1-b", "p2-a", "p2-b", "p3-a", "p3-b", "p4-a", "p4-b"],
+        )
+        # Pages 2, 3, and 4 must have overlapped concurrently
+        self.assertGreaterEqual(session.max_active, 2)
+
 
 class TestUnipolMoveAggregation(unittest.TestCase):
     """Test pure parsing and contract snapshot aggregation."""

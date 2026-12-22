@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -1144,60 +1146,144 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             await self._session.close()
 
     async def _async_update_data(self) -> UnipolMoveContractData:
-        """Fetch latest contract, movement, invoice, and alert data from UnipolMove."""
+        """Fetch latest contract, movement, invoice, and alert data concurrently."""
+        started = time.monotonic()
         try:
-            details = await self.api.async_get_contract_details(self.contract_id)
-            profile = await self.api.async_get_contract_profile(self.contract_id)
-            agg_costs = await self.api.async_get_aggregate_costs(self.contract_id)
-            raw_movements, fallback_agg = await self.api.async_get_all_movements(
-                self.contract_id,
-                interval=self.movement_interval,
+            # Authenticate once before fanning out so concurrent requests reuse cookies
+            await self.api.async_ensure_authenticated()
+
+            async def _fetch_profile_branch() -> tuple[
+                dict[str, Any],
+                dict[str, Any],
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                dict[str, list[dict[str, Any]]],
+            ]:
+                details_res, profile_res = await asyncio.gather(
+                    self.api.async_get_contract_details(self.contract_id),
+                    self.api.async_get_contract_profile(self.contract_id),
+                )
+                raw_devices = (
+                    profile_res.get("dispositivi")
+                    or details_res.get("dispositivi")
+                    or []
+                )
+                plates = [
+                    str(d.get("targa1") or "").strip()
+                    for d in raw_devices
+                    if isinstance(d, dict) and d.get("targa1")
+                ]
+                customer = (
+                    profile_res.get("datiCliente")
+                    if isinstance(profile_res.get("datiCliente"), dict)
+                    else {}
+                )
+                biz_customer = (
+                    profile_res.get("datiClienteBusiness")
+                    if isinstance(profile_res.get("datiClienteBusiness"), dict)
+                    else {}
+                )
+                has_iban = bool(
+                    customer.get("pagamentoIban")
+                    or biz_customer.get("pagamentoIbanAziendale")
+                )
+                has_card = bool(customer.get("cartaDiCredito")) or not has_iban
+
+                async def _no_card_alerts() -> tuple[
+                    list[dict[str, Any]], list[dict[str, Any]]
+                ]:
+                    return [], []
+
+                async def _no_cards() -> list[dict[str, Any]]:
+                    return []
+
+                tracking_targets: list[tuple[str, str]] = []
+                for dev in raw_devices:
+                    if not isinstance(dev, dict):
+                        continue
+                    code = str(dev.get("codiceDispositivo") or "").strip()
+                    enc = str(dev.get("encryptedCodiceDispositivo") or "").strip()
+                    dev_status = normalize_device_status(
+                        dev.get("stato"), shipping=bool(dev.get("spedizioneInCorso"))
+                    )
+                    if code and enc and (
+                        dev.get("spedizioneInCorso")
+                        or dev_status in ("shipping", "to_activate", "to_validate")
+                    ):
+                        tracking_targets.append((code, enc))
+
+                async def _fetch_tracking() -> dict[str, list[dict[str, Any]]]:
+                    if not tracking_targets:
+                        return {}
+                    steps_list = await asyncio.gather(
+                        *(
+                            self.api.async_get_device_tracking(self.contract_id, enc)
+                            for _, enc in tracking_targets
+                        )
+                    )
+                    return {
+                        code: steps
+                        for (code, _), steps in zip(
+                            tracking_targets, steps_list, strict=True
+                        )
+                        if steps
+                    }
+
+                (
+                    services_res,
+                    (unpaid_res, expired_res),
+                    cards_res,
+                    tracking_res,
+                ) = await asyncio.gather(
+                    self.api.async_get_activated_services(
+                        self.contract_id, plates=plates
+                    ),
+                    self.api.async_get_card_alerts() if has_card else _no_card_alerts(),
+                    self.api.async_get_payment_cards() if has_card else _no_cards(),
+                    _fetch_tracking(),
+                )
+                return (
+                    details_res,
+                    profile_res,
+                    services_res,
+                    unpaid_res,
+                    expired_res,
+                    cards_res,
+                    tracking_res,
+                )
+
+            (
+                (
+                    details,
+                    profile,
+                    raw_services,
+                    unpaid_cards,
+                    expired_cards,
+                    payment_cards,
+                    device_tracking,
+                ),
+                agg_costs,
+                (raw_movements, fallback_agg),
+                raw_anomalies,
+                raw_invoices,
+                raw_tickets,
+            ) = await asyncio.gather(
+                _fetch_profile_branch(),
+                self.api.async_get_aggregate_costs(self.contract_id),
+                self.api.async_get_all_movements(
+                    self.contract_id,
+                    interval=self.movement_interval,
+                ),
+                self.api.async_get_anomaly_movements(self.contract_id),
+                self.api.async_get_invoices(
+                    self.contract_id, limit=self.invoice_limit
+                ),
+                self.api.async_get_support_tickets(self.contract_id),
             )
             if not agg_costs and fallback_agg:
                 agg_costs = fallback_agg
-
-            raw_anomalies = await self.api.async_get_anomaly_movements(self.contract_id)
-            raw_invoices = await self.api.async_get_invoices(
-                self.contract_id, limit=self.invoice_limit
-            )
-
-            raw_devices = profile.get("dispositivi") or details.get("dispositivi") or []
-            plates = [
-                str(d.get("targa1") or "").strip()
-                for d in raw_devices
-                if isinstance(d, dict) and d.get("targa1")
-            ]
-            raw_services = await self.api.async_get_activated_services(
-                self.contract_id, plates=plates
-            )
-            unpaid_cards, expired_cards = await self.api.async_get_card_alerts()
-            customer = (
-                profile.get("datiCliente")
-                if isinstance(profile.get("datiCliente"), dict)
-                else {}
-            )
-            payment_cards = (
-                await self.api.async_get_payment_cards()
-                if customer.get("cartaDiCredito") or not customer.get("pagamentoIban")
-                else []
-            )
-            raw_tickets = await self.api.async_get_support_tickets(self.contract_id)
-            device_tracking: dict[str, list[dict[str, Any]]] = {}
-            for dev in raw_devices:
-                if not isinstance(dev, dict):
-                    continue
-                code = str(dev.get("codiceDispositivo") or "").strip()
-                enc = str(dev.get("encryptedCodiceDispositivo") or "").strip()
-                dev_status = normalize_device_status(
-                    dev.get("stato"), shipping=bool(dev.get("spedizioneInCorso"))
-                )
-                if code and enc and (
-                    dev.get("spedizioneInCorso")
-                    or dev_status in ("shipping", "to_activate", "to_validate")
-                ):
-                    steps = await self.api.async_get_device_tracking(self.contract_id, enc)
-                    if steps:
-                        device_tracking[code] = steps
         except UnipolMoveAuthError as err:
             raise ConfigEntryAuthFailed(
                 f"UnipolMove authentication failed: {err}"
@@ -1207,7 +1293,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
                 f"Error communicating with UnipolMove API: {err}"
             ) from err
 
-        return build_contract_data(
+        snapshot = build_contract_data(
             self.contract_id,
             details,
             profile,
@@ -1222,3 +1308,11 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             payment_cards=payment_cards,
             device_tracking=device_tracking,
         )
+        _LOGGER.debug(
+            "UnipolMove update for %s completed in %.2fs (%d movements, %d invoices)",
+            self.contract_id,
+            time.monotonic() - started,
+            len(snapshot.movements),
+            len(snapshot.invoices),
+        )
+        return snapshot

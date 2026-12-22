@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -24,6 +26,8 @@ except ImportError:  # pragma: no cover - stdlib-only unit test environment
 _LOGGER = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=30)
+_OPTIONAL_TIMEOUT = aiohttp.ClientTimeout(total=15)
+_MOVEMENTS_CONCURRENCY = 4
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -221,6 +225,7 @@ class UnipolMoveApiClient:
         self._session_id = str(uuid.uuid4())
         self._gateway: GatewayConfig | None = None
         self._cookies: SessionCookies | None = None
+        self._last_login_monotonic: float = 0.0
         self._auth_lock = asyncio.Lock()
 
     async def _async_ensure_gateway_config(self) -> GatewayConfig:
@@ -381,6 +386,7 @@ class UnipolMoveApiClient:
                     mrh_session=mrh,
                     last_mrh_session=last_mrh,
                 )
+                self._last_login_monotonic = time.monotonic()
                 return self._cookies
         except UnipolMoveApiError:
             raise
@@ -397,6 +403,10 @@ class UnipolMoveApiClient:
                 cookies = self._cookies
             return gateway, cookies
 
+    async def async_ensure_authenticated(self) -> None:
+        """Ensure gateway configuration and session cookies are ready before fanning out."""
+        await self._async_ensure_session()
+
     async def _async_request(
         self,
         method: str,
@@ -409,6 +419,8 @@ class UnipolMoveApiClient:
         extra_headers: dict[str, str] | None = None,
         expect_bytes: bool = False,
         retry_on_auth: bool = True,
+        retry_on_403: bool = True,
+        timeout: aiohttp.ClientTimeout = _DEFAULT_TIMEOUT,
     ) -> Any:
         """Perform an authenticated API request with automatic re-login on session expiry."""
         gateway, _ = await self._async_ensure_session()
@@ -425,9 +437,17 @@ class UnipolMoveApiClient:
                 json=json_body,
                 headers=headers,
                 cookies=self._cookie_dict(),
-                timeout=_DEFAULT_TIMEOUT,
+                timeout=timeout,
             ) as resp:
-                if resp.status in (401, 403) and retry_on_auth:
+                should_relogin = retry_on_auth and (
+                    resp.status == 401
+                    or (
+                        resp.status == 403
+                        and retry_on_403
+                        and (time.monotonic() - self._last_login_monotonic) > 60.0
+                    )
+                )
+                if should_relogin:
                     _LOGGER.debug(
                         "Received HTTP %s on %s %s; refreshing UnipolMove session",
                         resp.status,
@@ -445,6 +465,8 @@ class UnipolMoveApiClient:
                         extra_headers=extra_headers,
                         expect_bytes=expect_bytes,
                         retry_on_auth=False,
+                        retry_on_403=False,
+                        timeout=timeout,
                     )
 
                 if resp.status == 204:
@@ -625,6 +647,8 @@ class UnipolMoveApiClient:
                 "GET",
                 _AGGREGATE_COSTS_PATH.format(contract_id=cid),
                 referer="https://www.unipolmove.it/app/post-vendita/homepage/movements",
+                retry_on_403=False,
+                timeout=_OPTIONAL_TIMEOUT,
             )
         except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
             _LOGGER.debug("Aggregate costs unavailable for %s: %s", contract_id, err)
@@ -683,12 +707,76 @@ class UnipolMoveApiClient:
         batch_size: int = 100,
         max_pages: int = 30,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Paginate through all 1-based pages for a single movements query window."""
-        collected: list[dict[str, Any]] = []
-        totals_from_movements: dict[str, Any] = {}
-        total_expected = 0
+        """Paginate through all 1-based pages for a single movements query window.
 
-        for page_num in range(1, max_pages + 1):
+        Page 1 is fetched first to learn `paginazione.totaleElementi` and the
+        server's effective page size; remaining pages are then fetched concurrently
+        with bounded parallelism while preserving chronological page order.
+        """
+        first_page = await self.async_get_movements_page(
+            contract_id,
+            offset=1,
+            limit=batch_size,
+            interval=interval,
+            data_inizio=data_inizio,
+            data_fine=data_fine,
+        )
+        totals_from_movements: dict[str, Any] = {}
+        if isinstance(first_page.get("importoTotaleDaAddebitare"), dict):
+            totals_from_movements = first_page["importoTotaleDaAddebitare"]
+
+        total_expected = 0
+        pag = first_page.get("paginazione")
+        if isinstance(pag, dict):
+            try:
+                total_expected = int(pag.get("totaleElementi") or 0)
+            except (TypeError, ValueError):
+                total_expected = 0
+
+        first_items = first_page.get("listaMovimenti") or []
+        if not isinstance(first_items, list) or not first_items:
+            return [], totals_from_movements
+
+        collected: list[dict[str, Any]] = [
+            item for item in first_items if isinstance(item, dict)
+        ]
+
+        if total_expected > 0:
+            if len(collected) >= total_expected:
+                return collected, totals_from_movements
+            page_size = max(1, len(first_items))
+            total_pages = min(max_pages, math.ceil(total_expected / page_size))
+            if total_pages <= 1:
+                return collected, totals_from_movements
+
+            sem = asyncio.Semaphore(_MOVEMENTS_CONCURRENCY)
+
+            async def _fetch_page(pnum: int) -> list[dict[str, Any]]:
+                async with sem:
+                    pg = await self.async_get_movements_page(
+                        contract_id,
+                        offset=pnum,
+                        limit=batch_size,
+                        interval=interval,
+                        data_inizio=data_inizio,
+                        data_fine=data_fine,
+                    )
+                pg_items = pg.get("listaMovimenti") or []
+                return [item for item in pg_items if isinstance(item, dict)]
+
+            extra_pages = await asyncio.gather(
+                *(_fetch_page(p) for p in range(2, total_pages + 1))
+            )
+            for pg_items in extra_pages:
+                if not pg_items:
+                    break
+                collected.extend(pg_items)
+            return collected, totals_from_movements
+
+        if len(first_items) < batch_size:
+            return collected, totals_from_movements
+
+        for page_num in range(2, max_pages + 1):
             page = await self.async_get_movements_page(
                 contract_id,
                 offset=page_num,
@@ -697,27 +785,11 @@ class UnipolMoveApiClient:
                 data_inizio=data_inizio,
                 data_fine=data_fine,
             )
-            if not totals_from_movements and isinstance(
-                page.get("importoTotaleDaAddebitare"), dict
-            ):
-                totals_from_movements = page["importoTotaleDaAddebitare"]
-
-            pag = page.get("paginazione")
-            if isinstance(pag, dict):
-                try:
-                    total_expected = int(pag.get("totaleElementi") or 0)
-                except (TypeError, ValueError):
-                    total_expected = 0
-
             items = page.get("listaMovimenti") or []
             if not isinstance(items, list) or not items:
                 break
             collected.extend(item for item in items if isinstance(item, dict))
-
-            if total_expected > 0:
-                if len(collected) >= total_expected:
-                    break
-            elif len(items) < batch_size:
+            if len(items) < batch_size:
                 break
 
         return collected, totals_from_movements
@@ -732,8 +804,8 @@ class UnipolMoveApiClient:
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Fetch all toll and mobility movements using UnipolMove's 1-based page pagination.
 
-        Automatically splits ULTIMO_ANNO into two 6-month CUSTOM slices if the portal
-        returns HTTP 413 / error 413000 (too many movements for a single yearly window).
+        Automatically splits ULTIMO_ANNO into two concurrent 6-month CUSTOM slices if the
+        portal returns HTTP 413 / error 413000 (too many movements for a single yearly window).
         Returns (movements_list, aggregate_totals_if_present).
         """
         norm_interval = str(interval).strip().upper()
@@ -756,21 +828,23 @@ class UnipolMoveApiClient:
         today = date.today()
         mid = today - timedelta(days=182)
         year_ago = today - timedelta(days=365)
-        recent, totals = await self._async_fetch_movements_window(
-            contract_id,
-            interval="CUSTOM",
-            data_inizio=mid.isoformat(),
-            data_fine=today.isoformat(),
-            batch_size=batch_size,
-            max_pages=max_pages,
-        )
-        older, older_totals = await self._async_fetch_movements_window(
-            contract_id,
-            interval="CUSTOM",
-            data_inizio=year_ago.isoformat(),
-            data_fine=(mid - timedelta(days=1)).isoformat(),
-            batch_size=batch_size,
-            max_pages=max_pages,
+        (recent, totals), (older, older_totals) = await asyncio.gather(
+            self._async_fetch_movements_window(
+                contract_id,
+                interval="CUSTOM",
+                data_inizio=mid.isoformat(),
+                data_fine=today.isoformat(),
+                batch_size=batch_size,
+                max_pages=max_pages,
+            ),
+            self._async_fetch_movements_window(
+                contract_id,
+                interval="CUSTOM",
+                data_inizio=year_ago.isoformat(),
+                data_fine=(mid - timedelta(days=1)).isoformat(),
+                batch_size=batch_size,
+                max_pages=max_pages,
+            ),
         )
         return recent + older, (totals or older_totals)
 
@@ -802,6 +876,8 @@ class UnipolMoveApiClient:
                     template.format(contract_id=cid),
                     params=params,
                     referer=referer,
+                    retry_on_403=False,
+                    timeout=_OPTIONAL_TIMEOUT,
                 )
                 break
             except UnipolMoveNotFoundError:
@@ -838,6 +914,8 @@ class UnipolMoveApiClient:
                     template.format(contract_id=cid),
                     params=params,
                     referer=referer,
+                    retry_on_403=False,
+                    timeout=_OPTIONAL_TIMEOUT,
                 )
             except UnipolMoveNotFoundError:
                 continue
@@ -849,7 +927,7 @@ class UnipolMoveApiClient:
             if isinstance(data, dict):
                 has_items = any(
                     isinstance(data.get(k), list) and data.get(k)
-                    for k in ("listaFatture", "fatture", "invoices")
+                    for k in ("listaFatture", "fatture", "invoices", "fattureFNCAnnoList")
                 )
                 if has_items:
                     return data
@@ -881,6 +959,8 @@ class UnipolMoveApiClient:
                     template.format(contract_id=cid),
                     params=params or None,
                     referer=referer,
+                    retry_on_403=False,
+                    timeout=_OPTIONAL_TIMEOUT,
                 )
                 break
             except UnipolMoveNotFoundError:
@@ -898,16 +978,26 @@ class UnipolMoveApiClient:
         return []
 
     async def async_get_card_alerts(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Fetch unpaid and expired/expiring payment card lists (graceful for SDD accounts)."""
-        unpaid: list[dict[str, Any]] = []
-        expired: list[dict[str, Any]] = []
-        for path, target in ((_CARD_UNPAID_PATH, unpaid), (_CARD_EXPIRED_PATH, expired)):
+        """Fetch unpaid and expired/expiring payment card lists concurrently."""
+
+        async def _fetch_list(path: str) -> list[dict[str, Any]]:
             try:
-                data = await self._async_request("GET", path)
+                data = await self._async_request(
+                    "GET",
+                    path,
+                    retry_on_403=False,
+                    timeout=_OPTIONAL_TIMEOUT,
+                )
                 if isinstance(data, list):
-                    target.extend(item for item in data if isinstance(item, dict))
+                    return [item for item in data if isinstance(item, dict)]
             except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
                 _LOGGER.debug("Card check %s unavailable: %s", path, err)
+            return []
+
+        unpaid, expired = await asyncio.gather(
+            _fetch_list(_CARD_UNPAID_PATH),
+            _fetch_list(_CARD_EXPIRED_PATH),
+        )
         return unpaid, expired
 
     async def async_get_payment_cards(self) -> list[dict[str, Any]]:
@@ -917,6 +1007,8 @@ class UnipolMoveApiClient:
                 "GET",
                 _CARD_LIST_PATH,
                 referer="https://www.unipolmove.it/app/post-vendita/homepage/profile/payment-data",
+                retry_on_403=False,
+                timeout=_OPTIONAL_TIMEOUT,
             )
         except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
             _LOGGER.debug("Saved payment cards unavailable: %s", err)
@@ -952,6 +1044,8 @@ class UnipolMoveApiClient:
                     template.format(contract_id=cid),
                     params=params,
                     referer=referer,
+                    retry_on_403=False,
+                    timeout=_OPTIONAL_TIMEOUT,
                 )
                 break
             except UnipolMoveNotFoundError:
@@ -980,6 +1074,8 @@ class UnipolMoveApiClient:
                 "GET",
                 _DEVICE_TRACKING_PATH.format(contract_id=cid, encrypted_code=enc),
                 referer="https://www.unipolmove.it/app/post-vendita/homepage/tracking-device",
+                retry_on_403=False,
+                timeout=_OPTIONAL_TIMEOUT,
             )
         except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
             _LOGGER.debug("Device tracking unavailable for %s: %s", contract_id, err)

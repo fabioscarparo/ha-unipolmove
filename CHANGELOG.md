@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Deduplicate session renewal across concurrent requests when portal cookies expire, and check the contract endpoint before fanning out parallel calls so a changed password triggers only a single login attempt instead of risking an account lockout (thanks @mg-koios-cmd in #1).
+- Mark only the affected entities `unavailable` when optional portal endpoints (costs, anomalies, invoices, card alerts, or support tickets) return errors instead of reporting misleading zero balances or clearing active problem alerts; preserve already-detected problem alerts, display a partial-data warning banner in the Lovelace card, and report failed sections in `scripts/verify_access.py` (thanks @mg-koios-cmd in #1).
+
 ## 1.0.1
 
 - Significantly reduce integration startup and refresh time by running contract, aggregate cost, movement, anomaly, invoice, service, card, and support ticket requests concurrently with `asyncio.gather` instead of sequentially.

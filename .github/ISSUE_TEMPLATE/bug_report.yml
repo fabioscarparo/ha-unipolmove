@@ -1,0 +1,100 @@
+name: Bug report
+description: Report a login issue, missing data, sensor error, or Lovelace card problem.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Filling in the details below helps reproduce and fix it much faster.
+
+        Tip: You can download anonymized diagnostics from **Settings -> Devices & services -> UnipolMove -> ⋮ -> Download diagnostics**. Emails, passwords, contract IDs, license plates, device serial numbers, and invoice numbers are automatically redacted.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected to see instead.
+      placeholder: "Example: After signing in with a Pay per Use contract, unbilled tolls stay at 0.00 € even though recent transits appear on unipolmove.it."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Authentication / login
+        - Sensors & balance data
+        - Transits, movements & anomalies
+        - Invoices & PDF actions
+        - Calendar
+        - Lovelace card & visual editor
+        - Setup, config flow & options
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: UnipolMove integration version
+      description: Version installed in HACS or manually.
+      placeholder: e.g. v0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      description: Version from Settings -> About.
+      placeholder: e.g. 2026.3.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: contract_type
+    attributes:
+      label: UnipolMove plan / contract type
+      options:
+        - UnipolMove Base / Family
+        - UnipolMove Pay per Use
+        - UnipolMove Europeo
+        - Business / multiple contracts
+        - Not sure
+
+  - type: input
+    id: environment
+    attributes:
+      label: Device, OS & browser / app (for card issues)
+      description: Where you are viewing the Lovelace card, if relevant.
+      placeholder: e.g. macOS Chrome 134, iOS Home Assistant Companion App, Fully Kiosk
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Card YAML configuration (if relevant)
+      description: Paste your card YAML (feel free to redact any custom names).
+      render: yaml
+      placeholder: |
+        type: custom:unipolmove-card
+        entity: sensor.unipolmove_unbilled_total
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics, logs, or screenshots
+      description: Drag and drop anonymized diagnostics JSON or screenshots, or paste relevant log entries from `custom_components.unipolmove` (debug logging can be enabled under Settings -> Devices & services -> UnipolMove -> Enable debug logging).
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Quick checks
+      options:
+        - label: I restarted Home Assistant (and reloaded the browser / cleared the app cache for card issues) after updating.
+          required: true
+        - label: I confirmed no passwords, emails, contract IDs, or license plates appear in any manually pasted logs or screenshots.
+          required: true
+        - label: I verified that I can sign in normally on the UnipolMove portal (unipolmove.it).
+          required: false

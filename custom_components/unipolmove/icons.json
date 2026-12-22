@@ -1,0 +1,129 @@
+{
+  "entity": {
+    "sensor": {
+      "unbilled_total": {
+        "default": "mdi:cash-clock"
+      },
+      "unbilled_tolls": {
+        "default": "mdi:highway"
+      },
+      "unbilled_mobility": {
+        "default": "mdi:parking"
+      },
+      "subscription_fee": {
+        "default": "mdi:calendar-month-outline"
+      },
+      "administrative_credit": {
+        "default": "mdi:wallet-outline"
+      },
+      "next_debit_date": {
+        "default": "mdi:calendar-clock"
+      },
+      "current_month_spend": {
+        "default": "mdi:currency-eur"
+      },
+      "yearly_spend": {
+        "default": "mdi:chart-bar"
+      },
+      "average_monthly_spend": {
+        "default": "mdi:chart-line"
+      },
+      "monthly_transits": {
+        "default": "mdi:counter"
+      },
+      "yearly_transits": {
+        "default": "mdi:map-marker-distance"
+      },
+      "last_movement_amount": {
+        "default": "mdi:road-variant"
+      },
+      "last_movement_route": {
+        "default": "mdi:sign-direction"
+      },
+      "last_movement_date": {
+        "default": "mdi:calendar-today"
+      },
+      "anomaly_movements_count": {
+        "default": "mdi:alert-outline"
+      },
+      "last_invoice_amount": {
+        "default": "mdi:receipt-text-outline"
+      },
+      "last_invoice_status": {
+        "default": "mdi:receipt-text",
+        "state": {
+          "paid": "mdi:receipt-text-check",
+          "to_debit": "mdi:receipt-text-clock",
+          "unpaid": "mdi:receipt-text-remove",
+          "payment_error": "mdi:receipt-text-remove"
+        }
+      },
+      "unpaid_balance": {
+        "default": "mdi:cash-remove"
+      },
+      "invoice_count": {
+        "default": "mdi:file-document-multiple-outline"
+      },
+      "contract_status": {
+        "default": "mdi:check-decagram-outline",
+        "state": {
+          "active": "mdi:check-decagram-outline",
+          "activating": "mdi:timer-sand",
+          "suspended": "mdi:pause-circle-outline",
+          "ceased": "mdi:cancel",
+          "unknown": "mdi:help-circle-outline"
+        }
+      },
+      "active_plan": {
+        "default": "mdi:file-certificate-outline"
+      },
+      "active_devices": {
+        "default": "mdi:car-multiple"
+      },
+      "open_support_tickets": {
+        "default": "mdi:lifebuoy"
+      }
+    },
+    "binary_sensor": {
+      "anomaly_movements": {
+        "default": "mdi:alert-outline"
+      },
+      "unpaid_invoices": {
+        "default": "mdi:receipt-text-clock-outline"
+      },
+      "payment_card_expiring": {
+        "default": "mdi:credit-card-clock-outline"
+      },
+      "european_toll": {
+        "default": "mdi:earth"
+      },
+      "direct_debit_active": {
+        "default": "mdi:bank-check"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "default": "mdi:refresh"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "default": "mdi:calendar-month"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "service": "mdi:refresh"
+    },
+    "download_invoice_pdf": {
+      "service": "mdi:file-pdf-box"
+    },
+    "export_movements_pdf": {
+      "service": "mdi:file-export-outline"
+    },
+    "export_movements_excel": {
+      "service": "mdi:file-excel-box"
+    }
+  }
+}

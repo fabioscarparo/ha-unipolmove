@@ -1,0 +1,18 @@
+{
+  "domain": "unipolmove",
+  "name": "UnipolMove",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
+  "codeowners": [
+    "@fabioscarparo"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/fabioscarparo/ha-unipolmove",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/fabioscarparo/ha-unipolmove/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

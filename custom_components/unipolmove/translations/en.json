@@ -1,0 +1,271 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to UnipolMove",
+        "description": "Sign in with your UnipolMove portal (unipolmove.it) email and password.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "select_contract": {
+        "title": "Select UnipolMove Contract",
+        "description": "Multiple UnipolMove contracts are linked to your account. Choose the one to integrate.",
+        "data": {
+          "contract_id": "Contract"
+        }
+      },
+      "manual_contract": {
+        "title": "Enter Contract ID",
+        "description": "Automatic contract discovery returned no contracts. Enter your UnipolMove contract ID (for example P000000000).",
+        "data": {
+          "contract_id": "Contract ID"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate UnipolMove",
+        "description": "Your UnipolMove session expired or your credentials changed. Enter your credentials again.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach the UnipolMove portal. Check your internet connection and try again.",
+      "invalid_auth": "Invalid email or password.",
+      "invalid_contract": "The specified contract ID could not be loaded for this account.",
+      "unknown": "Unexpected error while connecting to UnipolMove."
+    },
+    "abort": {
+      "already_configured": "This UnipolMove contract is already configured.",
+      "reauth_successful": "Re-authentication with UnipolMove succeeded."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "UnipolMove Options",
+        "description": "Configure polling frequency, transit history window, and invoice history depth.",
+        "data": {
+          "scan_interval": "Update interval (hours)",
+          "movement_interval": "Movements history window",
+          "invoice_limit": "Maximum invoices to fetch"
+        }
+      }
+    }
+  },
+  "selector": {
+    "movement_interval": {
+      "options": {
+        "ultimo_mese": "Last month",
+        "ultimi_6_mesi": "Last 6 months",
+        "ultimo_anno": "Last 12 months"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "unbilled_total": {
+        "name": "Unbilled total"
+      },
+      "unbilled_tolls": {
+        "name": "Unbilled tolls"
+      },
+      "unbilled_mobility": {
+        "name": "Unbilled mobility services"
+      },
+      "subscription_fee": {
+        "name": "Subscription fee"
+      },
+      "administrative_credit": {
+        "name": "Administrative credit"
+      },
+      "next_debit_date": {
+        "name": "Next debit date"
+      },
+      "current_month_spend": {
+        "name": "Current month spend"
+      },
+      "yearly_spend": {
+        "name": "12-month spend"
+      },
+      "average_monthly_spend": {
+        "name": "Average monthly spend"
+      },
+      "monthly_transits": {
+        "name": "Monthly transits"
+      },
+      "yearly_transits": {
+        "name": "12-month transits"
+      },
+      "last_movement_amount": {
+        "name": "Last transit amount"
+      },
+      "last_movement_route": {
+        "name": "Last transit route"
+      },
+      "last_movement_date": {
+        "name": "Last transit date"
+      },
+      "anomaly_movements_count": {
+        "name": "Anomalous transits"
+      },
+      "last_invoice_amount": {
+        "name": "Last invoice amount"
+      },
+      "last_invoice_status": {
+        "name": "Last invoice status",
+        "state": {
+          "paid": "Paid",
+          "to_debit": "Scheduled",
+          "unpaid": "Unpaid",
+          "payment_error": "Payment error"
+        }
+      },
+      "unpaid_balance": {
+        "name": "Unpaid balance"
+      },
+      "invoice_count": {
+        "name": "Invoices issued"
+      },
+      "contract_status": {
+        "name": "Contract status",
+        "state": {
+          "active": "Active",
+          "activating": "Activating",
+          "suspended": "Suspended",
+          "ceased": "Ceased",
+          "unknown": "Unknown"
+        }
+      },
+      "active_plan": {
+        "name": "Active plan"
+      },
+      "active_devices": {
+        "name": "Active devices"
+      },
+      "open_support_tickets": {
+        "name": "Open support tickets"
+      }
+    },
+    "binary_sensor": {
+      "anomaly_movements": {
+        "name": "Anomalous transits"
+      },
+      "unpaid_invoices": {
+        "name": "Unpaid invoices"
+      },
+      "payment_card_expiring": {
+        "name": "Payment card expiring"
+      },
+      "european_toll": {
+        "name": "European toll coverage"
+      },
+      "direct_debit_active": {
+        "name": "Direct debit (SDD)"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "name": "Refresh data"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "name": "Calendar"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh data",
+      "description": "Immediately fetch updated balance, movements, devices, and invoices from UnipolMove.",
+      "fields": {
+        "device_id": {
+          "name": "UnipolMove contract",
+          "description": "Optional specific UnipolMove contract device to refresh."
+        }
+      }
+    },
+    "download_invoice_pdf": {
+      "name": "Download invoice PDF",
+      "description": "Download an official UnipolMove invoice PDF into the media folder (default: media/unipolmove/invoice_NUMBER.pdf), outside www.",
+      "fields": {
+        "device_id": {
+          "name": "UnipolMove contract",
+          "description": "Optional specific UnipolMove contract device."
+        },
+        "invoice_number": {
+          "name": "Invoice number",
+          "description": "Optional invoice number. Defaults to the latest available invoice."
+        },
+        "output_path": {
+          "name": "Output path",
+          "description": "Optional .pdf path relative to the media folder or inside allowlist_external_dirs (www is refused)."
+        }
+      }
+    },
+    "export_movements_pdf": {
+      "name": "Export movements PDF report",
+      "description": "Generate and save an official UnipolMove PDF expense report for a date range into the media folder, outside www.",
+      "fields": {
+        "device_id": {
+          "name": "UnipolMove contract",
+          "description": "Optional specific UnipolMove contract device."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "Start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "End date in YYYY-MM-DD format. Defaults to today."
+        },
+        "license_plate": {
+          "name": "License plate",
+          "description": "Optional vehicle license plate filter."
+        },
+        "holder_name": {
+          "name": "Report holder name",
+          "description": "Optional name printed as the report header. Defaults to the contract holder."
+        },
+        "output_path": {
+          "name": "Output path",
+          "description": "Optional .pdf path relative to the media folder or inside allowlist_external_dirs (www is refused)."
+        }
+      }
+    },
+    "export_movements_excel": {
+      "name": "Export movements Excel spreadsheet",
+      "description": "Generate and save an official UnipolMove Excel spreadsheet for a date range into the media folder, outside www.",
+      "fields": {
+        "device_id": {
+          "name": "UnipolMove contract",
+          "description": "Optional specific UnipolMove contract device."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "Start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "End date in YYYY-MM-DD format. Defaults to today."
+        },
+        "license_plate": {
+          "name": "License plate",
+          "description": "Optional vehicle license plate filter."
+        },
+        "holder_name": {
+          "name": "Report holder name",
+          "description": "Optional name printed as the report header. Defaults to the contract holder."
+        },
+        "output_path": {
+          "name": "Output path",
+          "description": "Optional .xlsx or .xls path relative to the media folder or inside allowlist_external_dirs (www is refused)."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+node_modules/
+.DS_Store
+*.har
+*.pdf
+*.xlsx
+*.xls
+verify_*.json
+.storage/
+demo/
+docs/images/cards/

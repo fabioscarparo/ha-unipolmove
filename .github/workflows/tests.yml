@@ -1,0 +1,54 @@
+# Runs Ruff linting, Python unit tests, brand/translation parity checks, and card JS validation.
+name: Tests & Lint
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python lint & tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install -r requirements_test.txt ruff
+
+      - name: Lint with Ruff
+        run: ruff check custom_components tests scripts
+
+      - name: Run pytest
+        run: pytest
+
+  card:
+    name: Lovelace card checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify card syntax with Node
+        run: node --check custom_components/unipolmove/frontend/unipolmove-card.js
+
+      - name: Verify ES2020 compatibility
+        run: npx --yes es-check es2020 custom_components/unipolmove/frontend/unipolmove-card.js

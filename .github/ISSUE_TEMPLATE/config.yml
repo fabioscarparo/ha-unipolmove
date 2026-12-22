@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation & Documentation
+    url: https://github.com/fabioscarparo/ha-unipolmove#installation
+    about: Check setup instructions, entities, card YAML options, and troubleshooting before opening an issue.
+  - name: Troubleshooting & Diagnostics
+    url: https://github.com/fabioscarparo/ha-unipolmove#troubleshooting
+    about: Review common sign-in errors and how to attach anonymized diagnostics.

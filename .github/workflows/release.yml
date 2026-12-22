@@ -1,0 +1,92 @@
+# Publishes a full GitHub Release whenever a version tag (v*) is pushed.
+# Validates that the tag matches manifest.json, runs the test suite, and extracts CHANGELOG.md notes.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Validate & create GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify tag matches manifest.json version
+        run: |
+          python3 -c '
+          import json, os, sys
+          tag = os.environ["GITHUB_REF_NAME"]
+          expected = tag.lstrip("v")
+          with open("custom_components/unipolmove/manifest.json", encoding="utf-8") as fh:
+              manifest = json.load(fh)
+          actual = manifest.get("version")
+          if actual != expected:
+              print(f"Release tag {tag} does not match manifest.json version {actual!r}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified tag {tag} matches manifest.json version {actual}")
+          '
+
+      - name: Install dependencies
+        run: pip install -r requirements_test.txt ruff
+
+      - name: Lint and run tests
+        run: |
+          ruff check custom_components tests scripts
+          pytest
+          node --check custom_components/unipolmove/frontend/unipolmove-card.js
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          python3 -c '
+          import os, pathlib, re
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              r"^##\s+\[?" + re.escape(version) + r"\]?[^\n]*\n(.*?)(?=^##\s+|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(text)
+          if match and match.group(1).strip():
+              pathlib.Path("release_notes.md").write_text(match.group(1).strip() + "\n", encoding="utf-8")
+              print(f"Extracted CHANGELOG.md section for {version}")
+          '
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          FLAGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [ -f release_notes.md ]; then
+              gh release edit "${TAG}" --title "${TAG}" --notes-file release_notes.md "${FLAGS[@]}"
+            fi
+          else
+            if [ -f release_notes.md ]; then
+              gh release create "${TAG}" --title "${TAG}" --notes-file release_notes.md "${FLAGS[@]}"
+            else
+              gh release create "${TAG}" --title "${TAG}" --generate-notes "${FLAGS[@]}"
+            fi
+          fi

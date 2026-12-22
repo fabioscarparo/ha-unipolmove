@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest a new entity, action, Lovelace card option, or integration improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that would make the UnipolMove integration or card more useful on your Home Assistant setup? Share the details below.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to add or improve?
+      description: A concise description of the feature or improvement.
+    validations:
+      required: true
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case
+      description: Explain how you would use this and what problem it solves in your automations or dashboard.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Integration & entities
+        - Services & PDF exports
+        - Calendar
+        - Lovelace card layout & charts
+        - Detail sheets (Transits, Invoices, Devices, Contract)
+        - Visual editor
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Example YAML, screenshot, or portal detail (optional)
+      description: Share how you imagine configuring or seeing this feature, or mention where the data appears in the UnipolMove portal.
+      placeholder: |
+        type: custom:unipolmove-card
+        entity: sensor.unipolmove_unbilled_total

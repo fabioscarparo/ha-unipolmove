@@ -1,0 +1,271 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connetti UnipolMove",
+        "description": "Accedi con email e password della tua Area Riservata UnipolMove (unipolmove.it).",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "select_contract": {
+        "title": "Seleziona contratto UnipolMove",
+        "description": "Il tuo account ha più contratti UnipolMove collegati. Scegli quello da integrare.",
+        "data": {
+          "contract_id": "Contratto"
+        }
+      },
+      "manual_contract": {
+        "title": "Inserisci codice contratto",
+        "description": "Nessun contratto rilevato automaticamente. Inserisci il codice del tuo contratto UnipolMove (es. P000000000).",
+        "data": {
+          "contract_id": "Codice contratto"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Riautentica UnipolMove",
+        "description": "La sessione UnipolMove è scaduta o le credenziali sono cambiate. Inserisci nuovamente email e password.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossibile contattare il portale UnipolMove. Verifica la connessione internet e riprova.",
+      "invalid_auth": "Email o password non validi.",
+      "invalid_contract": "Impossibile caricare il codice contratto indicato per questo account.",
+      "unknown": "Errore imprevisto durante la connessione a UnipolMove."
+    },
+    "abort": {
+      "already_configured": "Questo contratto UnipolMove è già configurato.",
+      "reauth_successful": "Riautenticazione con UnipolMove completata."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opzioni UnipolMove",
+        "description": "Configura la frequenza di aggiornamento, la finestra movimenti e il numero di fatture.",
+        "data": {
+          "scan_interval": "Intervallo di aggiornamento (ore)",
+          "movement_interval": "Finestra storico movimenti",
+          "invoice_limit": "Numero massimo di fatture"
+        }
+      }
+    }
+  },
+  "selector": {
+    "movement_interval": {
+      "options": {
+        "ultimo_mese": "Ultimo mese",
+        "ultimi_6_mesi": "Ultimi 6 mesi",
+        "ultimo_anno": "Ultimo anno"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "unbilled_total": {
+        "name": "Totale da addebitare"
+      },
+      "unbilled_tolls": {
+        "name": "Pedaggi da addebitare"
+      },
+      "unbilled_mobility": {
+        "name": "Servizi mobilità da addebitare"
+      },
+      "subscription_fee": {
+        "name": "Canone e abbonamento"
+      },
+      "administrative_credit": {
+        "name": "Credito amministrativo"
+      },
+      "next_debit_date": {
+        "name": "Prossimo addebito"
+      },
+      "current_month_spend": {
+        "name": "Spesa mese corrente"
+      },
+      "yearly_spend": {
+        "name": "Spesa 12 mesi"
+      },
+      "average_monthly_spend": {
+        "name": "Media mensile"
+      },
+      "monthly_transits": {
+        "name": "Transiti del mese"
+      },
+      "yearly_transits": {
+        "name": "Transiti 12 mesi"
+      },
+      "last_movement_amount": {
+        "name": "Importo ultimo transito"
+      },
+      "last_movement_route": {
+        "name": "Tratta ultimo transito"
+      },
+      "last_movement_date": {
+        "name": "Data ultimo transito"
+      },
+      "anomaly_movements_count": {
+        "name": "Transiti anomali"
+      },
+      "last_invoice_amount": {
+        "name": "Importo ultima fattura"
+      },
+      "last_invoice_status": {
+        "name": "Stato ultima fattura",
+        "state": {
+          "paid": "Pagata",
+          "to_debit": "Da addebitare",
+          "unpaid": "Non pagata",
+          "payment_error": "Errore pagamento"
+        }
+      },
+      "unpaid_balance": {
+        "name": "Saldo insoluto"
+      },
+      "invoice_count": {
+        "name": "Fatture emesse"
+      },
+      "contract_status": {
+        "name": "Stato contratto",
+        "state": {
+          "active": "Attivo",
+          "activating": "In attivazione",
+          "suspended": "Sospeso",
+          "ceased": "Cessato",
+          "unknown": "Sconosciuto"
+        }
+      },
+      "active_plan": {
+        "name": "Piano attivo"
+      },
+      "active_devices": {
+        "name": "Dispositivi attivi"
+      },
+      "open_support_tickets": {
+        "name": "Segnalazioni aperte"
+      }
+    },
+    "binary_sensor": {
+      "anomaly_movements": {
+        "name": "Transiti anomali"
+      },
+      "unpaid_invoices": {
+        "name": "Fatture non pagate"
+      },
+      "payment_card_expiring": {
+        "name": "Carta in scadenza"
+      },
+      "european_toll": {
+        "name": "Copertura Europa"
+      },
+      "direct_debit_active": {
+        "name": "Addebito diretto (SDD)"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "name": "Aggiorna dati"
+      }
+    },
+    "calendar": {
+      "calendar": {
+        "name": "Calendario"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Aggiorna dati",
+      "description": "Scarica subito saldo, movimenti, dispositivi e fatture aggiornati da UnipolMove.",
+      "fields": {
+        "device_id": {
+          "name": "Contratto UnipolMove",
+          "description": "Dispositivo contratto UnipolMove opzionale da aggiornare."
+        }
+      }
+    },
+    "download_invoice_pdf": {
+      "name": "Scarica PDF fattura",
+      "description": "Scarica una fattura ufficiale UnipolMove in PDF nella cartella media (predefinito: media/unipolmove/invoice_NUMERO.pdf), fuori da www.",
+      "fields": {
+        "device_id": {
+          "name": "Contratto UnipolMove",
+          "description": "Dispositivo contratto UnipolMove opzionale."
+        },
+        "invoice_number": {
+          "name": "Numero fattura",
+          "description": "Numero fattura opzionale. Se omesso scarica la fattura più recente."
+        },
+        "output_path": {
+          "name": "Percorso file",
+          "description": "Percorso .pdf opzionale relativo alla cartella media o dentro allowlist_external_dirs (www è bloccato)."
+        }
+      }
+    },
+    "export_movements_pdf": {
+      "name": "Esporta PDF nota spese movimenti",
+      "description": "Genera e salva il report PDF ufficiale dei movimenti UnipolMove per un intervallo di date nella cartella media, fuori da www.",
+      "fields": {
+        "device_id": {
+          "name": "Contratto UnipolMove",
+          "description": "Dispositivo contratto UnipolMove opzionale."
+        },
+        "start_date": {
+          "name": "Data inizio",
+          "description": "Data di inizio in formato YYYY-MM-DD. Predefinita a 30 giorni prima della data di fine."
+        },
+        "end_date": {
+          "name": "Data fine",
+          "description": "Data di fine in formato YYYY-MM-DD. Predefinita a oggi."
+        },
+        "license_plate": {
+          "name": "Targa",
+          "description": "Filtro opzionale per targa del veicolo."
+        },
+        "holder_name": {
+          "name": "Intestatario",
+          "description": "Nome opzionale stampato nell'intestazione del PDF."
+        },
+        "output_path": {
+          "name": "Percorso file",
+          "description": "Percorso .pdf opzionale relativo alla cartella media o dentro allowlist_external_dirs (www è bloccato)."
+        }
+      }
+    },
+    "export_movements_excel": {
+      "name": "Esporta Excel movimenti",
+      "description": "Genera e salva il foglio Excel ufficiale dei movimenti UnipolMove per un intervallo di date nella cartella media, fuori da www.",
+      "fields": {
+        "device_id": {
+          "name": "Contratto UnipolMove",
+          "description": "Dispositivo contratto UnipolMove opzionale."
+        },
+        "start_date": {
+          "name": "Data inizio",
+          "description": "Data di inizio in formato YYYY-MM-DD. Predefinita a 30 giorni prima della data di fine."
+        },
+        "end_date": {
+          "name": "Data fine",
+          "description": "Data di fine in formato YYYY-MM-DD. Predefinita a oggi."
+        },
+        "license_plate": {
+          "name": "Targa",
+          "description": "Filtro opzionale per targa del veicolo."
+        },
+        "holder_name": {
+          "name": "Intestatario",
+          "description": "Nome opzionale stampato nell'intestazione del file."
+        },
+        "output_path": {
+          "name": "Percorso file",
+          "description": "Percorso .xlsx o .xls opzionale relativo alla cartella media o dentro allowlist_external_dirs (www è bloccato)."
+        }
+      }
+    }
+  }
+}

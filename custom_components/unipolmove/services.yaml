@@ -1,0 +1,91 @@
+refresh:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: unipolmove
+
+download_invoice_pdf:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: unipolmove
+    invoice_number:
+      required: false
+      example: "FT2026000001"
+      selector:
+        text:
+    output_path:
+      required: false
+      example: "unipolmove/invoice_latest.pdf"
+      selector:
+        text:
+
+export_movements_pdf:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: unipolmove
+    start_date:
+      required: false
+      example: "2026-01-01"
+      selector:
+        text:
+    end_date:
+      required: false
+      example: "2026-01-31"
+      selector:
+        text:
+    license_plate:
+      required: false
+      example: "AB123CD"
+      selector:
+        text:
+    holder_name:
+      required: false
+      example: "Alex Rossi"
+      selector:
+        text:
+    output_path:
+      required: false
+      example: "unipolmove/movements_january.pdf"
+      selector:
+        text:
+
+export_movements_excel:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          integration: unipolmove
+    start_date:
+      required: false
+      example: "2026-01-01"
+      selector:
+        text:
+    end_date:
+      required: false
+      example: "2026-01-31"
+      selector:
+        text:
+    license_plate:
+      required: false
+      example: "AB123CD"
+      selector:
+        text:
+    holder_name:
+      required: false
+      example: "Alex Rossi"
+      selector:
+        text:
+    output_path:
+      required: false
+      example: "unipolmove/movements_january.xlsx"
+      selector:
+        text:

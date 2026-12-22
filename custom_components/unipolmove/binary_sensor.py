@@ -24,6 +24,7 @@ class UnipolMoveBinarySensorDescription(BinarySensorEntityDescription):
     """Describe a UnipolMove binary sensor entity."""
 
     is_on_fn: Callable[[UnipolMoveContractData], bool | None]
+    sections: tuple[str, ...] = ()
 
 
 BINARY_SENSOR_DESCRIPTIONS: tuple[UnipolMoveBinarySensorDescription, ...] = (
@@ -33,6 +34,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[UnipolMoveBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         icon="mdi:alert-outline",
         is_on_fn=lambda d: len(d.anomalies) > 0,
+        sections=("anomalies",),
     ),
     UnipolMoveBinarySensorDescription(
         key="unpaid_invoices",
@@ -40,6 +42,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[UnipolMoveBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         icon="mdi:receipt-text-clock-outline",
         is_on_fn=lambda d: len(d.unpaid_invoices) > 0 or d.card_unpaid,
+        sections=("invoices", "card_alerts"),
     ),
     UnipolMoveBinarySensorDescription(
         key="payment_card_expiring",
@@ -47,6 +50,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[UnipolMoveBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         icon="mdi:credit-card-clock-outline",
         is_on_fn=lambda d: d.card_expiring,
+        sections=("card_alerts",),
     ),
     UnipolMoveBinarySensorDescription(
         key="european_toll",
@@ -78,6 +82,12 @@ class UnipolMoveBinarySensorEntity(UnipolMoveEntity, BinarySensorEntity):
         """Initialize the binary sensor."""
         super().__init__(coordinator, description.translation_key or description.key)
         self.entity_description = description
+        self._required_sections = description.sections
+
+    @property
+    def _missing_sections(self) -> bool:
+        """Keep a problem already found; only "no problem" needs complete data."""
+        return super()._missing_sections and not self.is_on
 
     @property
     def is_on(self) -> bool | None:

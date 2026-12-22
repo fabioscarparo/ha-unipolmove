@@ -201,6 +201,8 @@ const STRINGS = {
     alert_card_expiring: "Payment card expiring soon",
     alert_card_expired: "Payment card expired",
     alert_view: "View",
+    alert_partial: "Some UnipolMove data is unavailable",
+    alert_partial_text: "The portal did not return everything at the last update.",
     alert_review: "Review",
     alert_details: "Details",
     alert_dismiss: "Dismiss alert",
@@ -373,6 +375,8 @@ const STRINGS = {
     alert_card_expiring: "Carta di pagamento in scadenza",
     alert_card_expired: "Carta di pagamento scaduta",
     alert_view: "Vedi",
+    alert_partial: "Alcuni dati UnipolMove non sono disponibili",
+    alert_partial_text: "All'ultimo aggiornamento il portale non ha restituito tutto.",
     alert_review: "Verifica",
     alert_details: "Dettagli",
     alert_dismiss: "Ignora avviso",
@@ -3060,6 +3064,14 @@ class UnipolMoveCard extends HTMLElement {
         filter: "anomalies",
       });
     }
+    if ((this._getAttr("active_plan", "unavailable_sections", []) || []).length) {
+      alerts.push({
+        type: "warning",
+        icon: "mdi:cloud-alert-outline",
+        title: t.alert_partial,
+        text: t.alert_partial_text,
+      });
+    }
     const { key: dismissKey, expiry: cardExpVal } = this._getCardDismissContext();
     const cardAlertIgnored =
       Boolean(this._config.hide_card_alert) || this._isCardAlertDismissed(dismissKey, cardExpVal);
@@ -3970,7 +3982,7 @@ class UnipolMoveCard extends HTMLElement {
   _renderTransitsSheet(t) {
     const hass = this._hass;
     const unbilledAttrs = this._getState("unbilled_total")?.attributes || {};
-    const unbilledTotal = numState(this._getState("unbilled_total")) || 0;
+    const unbilledTotal = numState(this._getState("unbilled_total"));
     const tolls = Number(unbilledAttrs.tolls_unbilled || 0);
     const parking = Number(unbilledAttrs.parking_unbilled || 0);
     const areaC = Number(unbilledAttrs.area_c_unbilled || 0);
@@ -4158,7 +4170,7 @@ class UnipolMoveCard extends HTMLElement {
     const hass = this._hass;
     const yearSpend = numState(this._getState("yearly_spend"));
     const avgMonth = numState(this._getState("average_monthly_spend"));
-    const unpaidBal = numState(this._getState("unpaid_balance")) || 0;
+    const unpaidBal = numState(this._getState("unpaid_balance"));
     const invoices = this._getAttr("last_invoice_amount", "invoices_history", []) || [];
 
     const summaryHtml = `
@@ -4252,7 +4264,7 @@ class UnipolMoveCard extends HTMLElement {
             .join("")}
         </div>
       `
-      : `<p class="empty">${escapeHtml(t.no_invoices)}</p>`;
+      : `<p class="empty">${escapeHtml(this._getState("last_invoice_amount")?.state === "unavailable" ? t.unavailable : t.no_invoices)}</p>`;
 
     return `
       ${summaryHtml}

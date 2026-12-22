@@ -13,6 +13,8 @@ class UnipolMoveEntity(CoordinatorEntity[UnipolMoveDataUpdateCoordinator]):
     """Base entity linked to a UnipolMove toll contract device."""
 
     _attr_has_entity_name = True
+    # Optional API sections this entity cannot be trusted without
+    _required_sections: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -32,7 +34,19 @@ class UnipolMoveEntity(CoordinatorEntity[UnipolMoveDataUpdateCoordinator]):
     @property
     def available(self) -> bool:
         """Return True if the coordinator succeeded and contract data exists."""
-        return super().available and self.contract is not None
+        return (
+            super().available
+            and self.contract is not None
+            and not self._missing_sections
+        )
+
+    @property
+    def _missing_sections(self) -> bool:
+        """Return True if the last update failed to fetch data this entity needs."""
+        data = self.contract
+        return data is not None and any(
+            section in data.unavailable_sections for section in self._required_sections
+        )
 
     @property
     def device_info(self) -> DeviceInfo:

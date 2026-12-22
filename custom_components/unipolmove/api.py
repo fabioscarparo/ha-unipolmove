@@ -227,6 +227,8 @@ class UnipolMoveApiClient:
         self._cookies: SessionCookies | None = None
         self._last_login_monotonic: float = 0.0
         self._auth_lock = asyncio.Lock()
+        # Optional sections that failed (not merely empty) since the caller last cleared it
+        self.failed_sections: set[str] = set()
 
     async def _async_ensure_gateway_config(self) -> GatewayConfig:
         """Load public IBM API Connect headers from /app/config/environment.json once."""
@@ -393,19 +395,21 @@ class UnipolMoveApiClient:
         except (aiohttp.ClientError, TimeoutError) as err:
             raise UnipolMoveConnectionError(f"Connection error during login: {err}") from err
 
-    async def _async_ensure_session(self, *, force_login: bool = False) -> tuple[GatewayConfig, SessionCookies]:
-        """Ensure gateway headers and authenticated cookies are loaded."""
+    async def _async_ensure_session(
+        self, *, expired: SessionCookies | None = None
+    ) -> tuple[GatewayConfig, SessionCookies]:
+        """Ensure gateway headers and authenticated cookies are loaded.
+
+        Pass the cookies a rejected request was sent with as `expired`: only the first
+        caller signs in again, the others reuse the session it obtained.
+        """
         async with self._auth_lock:
             gateway = await self._async_ensure_gateway_config()
-            if force_login or self._cookies is None:
+            if self._cookies is None or self._cookies is expired:
                 cookies = await self.async_login()
             else:
                 cookies = self._cookies
             return gateway, cookies
-
-    async def async_ensure_authenticated(self) -> None:
-        """Ensure gateway configuration and session cookies are ready before fanning out."""
-        await self._async_ensure_session()
 
     async def _async_request(
         self,
@@ -423,7 +427,7 @@ class UnipolMoveApiClient:
         timeout: aiohttp.ClientTimeout = _DEFAULT_TIMEOUT,
     ) -> Any:
         """Perform an authenticated API request with automatic re-login on session expiry."""
-        gateway, _ = await self._async_ensure_session()
+        gateway, used_cookies = await self._async_ensure_session()
         url = f"{self._base_url}{path}"
         headers = self._build_api_headers(
             path, gateway, accept=accept, referer=referer, extra_headers=extra_headers
@@ -454,7 +458,7 @@ class UnipolMoveApiClient:
                         method,
                         path,
                     )
-                    await self._async_ensure_session(force_login=True)
+                    await self._async_ensure_session(expired=used_cookies)
                     return await self._async_request(
                         method,
                         path,
@@ -484,7 +488,7 @@ class UnipolMoveApiClient:
                             status=resp.status,
                         )
                     if raw_bytes.lstrip().startswith(b"<") and retry_on_auth:
-                        await self._async_ensure_session(force_login=True)
+                        await self._async_ensure_session(expired=used_cookies)
                         return await self._async_request(
                             method,
                             path,
@@ -506,7 +510,7 @@ class UnipolMoveApiClient:
                             method,
                             path,
                         )
-                        await self._async_ensure_session(force_login=True)
+                        await self._async_ensure_session(expired=used_cookies)
                         return await self._async_request(
                             method,
                             path,
@@ -652,6 +656,8 @@ class UnipolMoveApiClient:
             )
         except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
             _LOGGER.debug("Aggregate costs unavailable for %s: %s", contract_id, err)
+            if not isinstance(err, UnipolMoveNotFoundError):
+                self.failed_sections.add("costs")
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -884,6 +890,7 @@ class UnipolMoveApiClient:
                 continue
             except UnipolMoveApiError as err:
                 _LOGGER.debug("Anomaly movements unavailable for %s: %s", contract_id, err)
+                self.failed_sections.add("anomalies")
                 return []
         if isinstance(data, dict):
             items = data.get("listaMovimenti") or []
@@ -907,6 +914,8 @@ class UnipolMoveApiClient:
         }
         referer = "https://www.unipolmove.it/app/post-vendita/homepage/invoices"
         last_valid: dict[str, Any] | list[Any] = {}
+        answered = False
+        early_errors: list[int | None] = []
         for template in (_INVOICES_V3_PATH, _INVOICES_BUSINESS_PATH, _INVOICES_V2_PATH):
             try:
                 data = await self._async_request(
@@ -921,7 +930,10 @@ class UnipolMoveApiClient:
                 continue
             except UnipolMoveApiError as err:
                 _LOGGER.debug("Invoices endpoint %s unavailable for %s: %s", template, contract_id, err)
+                if not answered:
+                    early_errors.append(err.status)
                 continue
+            answered = True
             if isinstance(data, list) and data:
                 return data
             if isinstance(data, dict):
@@ -933,6 +945,10 @@ class UnipolMoveApiClient:
                     return data
                 if not last_valid:
                     last_valid = data
+        # An empty list is only trusted if no endpoint failed before one answered. HTTP 403 is
+        # expected on the endpoint of the other account type, unless all of them refuse
+        if any(status != 403 for status in early_errors) or (early_errors and not answered):
+            self.failed_sections.add("invoices")
         return last_valid
 
     async def async_get_activated_services(
@@ -992,6 +1008,8 @@ class UnipolMoveApiClient:
                     return [item for item in data if isinstance(item, dict)]
             except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
                 _LOGGER.debug("Card check %s unavailable: %s", path, err)
+                if err.status not in (403, 404):  # not offered to every account type
+                    self.failed_sections.add("card_alerts")
             return []
 
         unpaid, expired = await asyncio.gather(
@@ -1052,6 +1070,8 @@ class UnipolMoveApiClient:
                 continue
             except UnipolMoveApiError as err:
                 _LOGGER.debug("Support tickets unavailable for %s: %s", contract_id, err)
+                if err.status != 403:  # not offered to every account type
+                    self.failed_sections.add("tickets")
                 return []
         if isinstance(data, list):
             return [t for t in data if isinstance(t, dict)]

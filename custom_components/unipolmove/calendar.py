@@ -35,7 +35,14 @@ class UnipolMoveCalendarEntity(UnipolMoveEntity, CalendarEntity):
         # Upcoming scheduled debit
         if data.next_debit_date is not None:
             amt = f"{data.unbilled_total:.2f} €"
-            if is_it:
+            if "costs" in data.unavailable_sections:
+                summary = "Addebito UnipolMove" if is_it else "UnipolMove debit"
+                desc = (
+                    f"Contratto {data.contract_id}: importo non disponibile"
+                    if is_it
+                    else f"Contract {data.contract_id}: amount unavailable"
+                )
+            elif is_it:
                 summary = f"Addebito UnipolMove {amt}"
                 desc = (
                     f"Contratto {data.contract_id}: pedaggi {data.unbilled_tolls:.2f} €, "

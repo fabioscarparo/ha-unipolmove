@@ -123,6 +123,21 @@ async def main(save_raw: bool, contract_override: str | None) -> int:
                 f"Payment cards: saved={len(payment_cards)}, "
                 f"unpaid={len(unpaid_cards)}, expiring/expired={len(expired_cards)}"
             )
+            invoice_groups = (
+                [invoices]
+                if isinstance(invoices, list)
+                else [v for v in invoices.values() if isinstance(v, list)]
+            )
+            print(f"Invoice entries: {sum(len(group) for group in invoice_groups)}")
+            if client.failed_sections:
+                print(
+                    "WARNING: the portal returned errors for: "
+                    f"{', '.join(sorted(client.failed_sections))}. "
+                    "Zeros above for these sections mean unknown, not zero."
+                )
+            else:
+                print("All sections answered without errors.")
+            client.failed_sections.clear()
 
             if save_raw:
                 out_file = Path(f"verify_{cid}.json")

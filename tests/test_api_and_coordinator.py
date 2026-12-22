@@ -18,9 +18,13 @@ COMP_DIR = REPO_ROOT / "custom_components" / "unipolmove"
 
 
 def _load_modules() -> tuple[
-    types.ModuleType, types.ModuleType, types.ModuleType, types.ModuleType
+    types.ModuleType,
+    types.ModuleType,
+    types.ModuleType,
+    types.ModuleType,
+    types.ModuleType,
 ]:
-    """Load const, api, coordinator, and sensor with minimal Home Assistant stubs."""
+    """Load const, api, coordinator, sensor, and binary_sensor with minimal Home Assistant stubs."""
 
     class _EnumStub:
         def __getattr__(self, name: str) -> str:
@@ -39,6 +43,11 @@ def _load_modules() -> tuple[
         options: Any = None
 
     class _GenericBase:
+        available = True
+
+        def __init__(self, coordinator: Any = None, *_args: Any, **_kwargs: Any) -> None:
+            self.coordinator = coordinator
+
         def __class_getitem__(cls, _item: Any) -> type:
             return cls
 
@@ -50,6 +59,11 @@ def _load_modules() -> tuple[
             "SensorEntity": type("SensorEntity", (), {}),
             "SensorEntityDescription": _BaseDesc,
             "SensorStateClass": _EnumStub(),
+        },
+        "homeassistant.components.binary_sensor": {
+            "BinarySensorDeviceClass": _EnumStub(),
+            "BinarySensorEntity": type("BinarySensorEntity", (), {}),
+            "BinarySensorEntityDescription": _BaseDesc,
         },
         "homeassistant.config_entries": {"ConfigEntry": object},
         "homeassistant.const": {
@@ -115,10 +129,11 @@ def _load_modules() -> tuple[
     coord_mod = _load("coordinator")
     _load("entity")
     sensor_mod = _load("sensor")
-    return const_mod, api_mod, coord_mod, sensor_mod
+    binary_mod = _load("binary_sensor")
+    return const_mod, api_mod, coord_mod, sensor_mod, binary_mod
 
 
-CONST_MOD, API_MOD, COORD_MOD, SENSOR_MOD = _load_modules()
+CONST_MOD, API_MOD, COORD_MOD, SENSOR_MOD, BINARY_MOD = _load_modules()
 
 
 class _FakeMorsel:
@@ -926,6 +941,142 @@ class TestUnipolMoveAggregation(unittest.TestCase):
         for req_key in ("date", "time", "route", "category", "amount", "status", "license_plate", "device_code"):
             self.assertIn(req_key, sample)
         self.assertNotIn("entry_station", sample)
+
+
+class _PortalSession:
+    """Fake portal routing by path, with sessions that can expire and endpoints that can fail."""
+
+    def __init__(self) -> None:
+        self.valid: set[str] = set()
+        self.logins = 0
+        self.password_ok = True
+        self.errors: dict[str, int] = {}
+        self.cookie_jar = None
+
+    def get(self, url: str, **_kwargs: Any) -> _FakeResponse:
+        return _FakeResponse(200, SAMPLE_ENV)
+
+    def post(self, url: str, **_kwargs: Any) -> _FakeResponse:
+        self.logins += 1
+        if not self.password_ok:
+            return _FakeResponse(401, {})
+        sid = f"s{self.logins}"
+        self.valid.add(sid)
+        return _FakeResponse(200, {}, cookies={"MRHSession": sid, "LastMRH_Session": "x"})
+
+    def request(self, _method: str, url: str, **kwargs: Any) -> Any:
+        outer = self
+
+        class _Ctx:
+            async def __aenter__(self) -> _FakeResponse:
+                await asyncio.sleep(0.01)  # let the parallel requests overlap
+                return outer._answer(url, kwargs["cookies"]["MRHSession"])
+
+            async def __aexit__(self, *_exc: Any) -> None:
+                return None
+
+        return _Ctx()
+
+    def _answer(self, url: str, sid: str) -> _FakeResponse:
+        if sid not in self.valid:
+            return _FakeResponse(200, "<html>login</html>", url="https://www.unipolmove.it/app/login")
+        for fragment, status in self.errors.items():
+            if fragment in url:
+                return _FakeResponse(status, {})
+        if url.endswith("/profilo"):
+            return _FakeResponse(200, {"datiCliente": {"pagamentoIban": {"a": 1}}})
+        if url.endswith("/costiAggregati"):
+            return _FakeResponse(200, {"importoScontatoTransiti": 12.5})
+        if url.endswith("/v3/contratti/P1/fatture"):
+            return _FakeResponse(
+                200, {"listaFatture": [{"numeroFattura": "F1", "importo": 20.0, "stato": "INSOLUTO"}]}
+            )
+        if url.endswith("/contratti/P1"):
+            return _FakeResponse(200, {"saldoDaAddebitare": {"saldoAbbonamento": 2.0}})
+        return _FakeResponse(200, {})
+
+
+class TestSessionExpiryAndPartialData(unittest.TestCase):
+    """An expired session costs one login, and failed endpoints never read as "all clear"."""
+
+    def setUp(self) -> None:
+        self.portal = _PortalSession()
+        coord = object.__new__(COORD_MOD.UnipolMoveDataUpdateCoordinator)
+        coord.contract_id = "P1"
+        coord.movement_interval = "ULTIMO_ANNO"
+        coord.invoice_limit = 24
+        coord._unavailable_sections = set()
+        coord.api = API_MOD.UnipolMoveApiClient("user@example.com", "secret", self.portal)
+        self.coord = coord
+
+    def _update(self) -> Any:
+        self.coord.data = asyncio.run(self.coord._async_update_data())
+        return self.coord.data
+
+    def _entity(self, key: str, *, binary: bool = False) -> Any:
+        mod, cls, descs = (
+            (BINARY_MOD, "UnipolMoveBinarySensorEntity", "BINARY_SENSOR_DESCRIPTIONS")
+            if binary
+            else (SENSOR_MOD, "UnipolMoveSensorEntity", "SENSOR_DESCRIPTIONS")
+        )
+        desc = next(d for d in getattr(mod, descs) if d.key == key)
+        return getattr(mod, cls)(self.coord, desc)
+
+    def test_expired_session_signs_in_once_per_update(self) -> None:
+        self._update()
+        self.assertEqual(self.portal.logins, 1)
+        self.portal.valid.clear()
+        self.assertEqual(self._update().unavailable_sections, [])
+        self.assertEqual(self.portal.logins, 2)
+
+    def test_parallel_requests_share_one_new_login(self) -> None:
+        api = self.coord.api
+
+        async def _run() -> None:
+            await api.async_get_contract_details("P1")
+            self.portal.valid.clear()
+            await asyncio.gather(*(api.async_get_contract_details("P1") for _ in range(6)))
+
+        asyncio.run(_run())
+        self.assertEqual(self.portal.logins, 2)
+
+    def test_changed_password_is_tried_once_per_update(self) -> None:
+        self._update()
+        self.portal.valid.clear()
+        self.portal.password_ok = False
+        with self.assertRaises(COORD_MOD.ConfigEntryAuthFailed):
+            self._update()
+        self.assertEqual(self.portal.logins, 2)
+
+    def test_failed_endpoints_make_only_their_entities_unavailable(self) -> None:
+        self.portal.errors = {"costiAggregati": 500, "fatture": 500, "movimentiAnomali": 500}
+        data = self._update()
+        self.assertEqual(data.unavailable_sections, ["anomalies", "costs", "invoices"])
+        for key in ("unbilled_total", "unbilled_tolls", "anomaly_movements_count", "unpaid_balance", "invoice_count"):
+            self.assertFalse(self._entity(key).available, key)
+        for key in ("anomaly_movements", "unpaid_invoices"):
+            self.assertFalse(self._entity(key, binary=True).available, key)
+        for key in ("subscription_fee", "yearly_spend", "contract_status"):
+            self.assertTrue(self._entity(key).available, key)
+
+        self.portal.errors = {}
+        self.assertEqual(self._update().unavailable_sections, [])
+        self.assertTrue(self._entity("unbilled_total").available)
+        self.assertEqual(self._entity("unbilled_total").native_value, 14.5)
+
+    def test_known_problem_stays_on_when_the_rest_is_missing(self) -> None:
+        self.portal.errors = {"fatture": 500}
+        data = self._update()
+        data.card_unpaid = True
+        entity = self._entity("unpaid_invoices", binary=True)
+        self.assertTrue(entity.available)
+        self.assertTrue(entity.is_on)
+
+    def test_403_on_endpoints_of_other_account_types_is_not_a_failure(self) -> None:
+        self.portal.errors = {"fatture-business": 403, "segnalazioni": 403, "/v3/contratti/P1/fatture": 403}
+        self.assertEqual(self._update().unavailable_sections, [])
+        self.portal.errors = {"fatture": 403}
+        self.assertEqual(self._update().unavailable_sections, ["invoices"])
 
 
 if __name__ == "__main__":

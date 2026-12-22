@@ -227,6 +227,8 @@ class UnipolMoveApiClient:
         self._cookies: SessionCookies | None = None
         self._last_login_monotonic: float = 0.0
         self._auth_lock = asyncio.Lock()
+        # Optional sections that failed (not merely empty) since the caller last cleared it
+        self.failed_sections: set[str] = set()
 
     async def _async_ensure_gateway_config(self) -> GatewayConfig:
         """Load public IBM API Connect headers from /app/config/environment.json once."""
@@ -654,6 +656,8 @@ class UnipolMoveApiClient:
             )
         except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
             _LOGGER.debug("Aggregate costs unavailable for %s: %s", contract_id, err)
+            if not isinstance(err, UnipolMoveNotFoundError):
+                self.failed_sections.add("costs")
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -886,6 +890,7 @@ class UnipolMoveApiClient:
                 continue
             except UnipolMoveApiError as err:
                 _LOGGER.debug("Anomaly movements unavailable for %s: %s", contract_id, err)
+                self.failed_sections.add("anomalies")
                 return []
         if isinstance(data, dict):
             items = data.get("listaMovimenti") or []
@@ -909,6 +914,8 @@ class UnipolMoveApiClient:
         }
         referer = "https://www.unipolmove.it/app/post-vendita/homepage/invoices"
         last_valid: dict[str, Any] | list[Any] = {}
+        answered = False
+        early_errors: list[int | None] = []
         for template in (_INVOICES_V3_PATH, _INVOICES_BUSINESS_PATH, _INVOICES_V2_PATH):
             try:
                 data = await self._async_request(
@@ -923,7 +930,10 @@ class UnipolMoveApiClient:
                 continue
             except UnipolMoveApiError as err:
                 _LOGGER.debug("Invoices endpoint %s unavailable for %s: %s", template, contract_id, err)
+                if not answered:
+                    early_errors.append(err.status)
                 continue
+            answered = True
             if isinstance(data, list) and data:
                 return data
             if isinstance(data, dict):
@@ -935,6 +945,10 @@ class UnipolMoveApiClient:
                     return data
                 if not last_valid:
                     last_valid = data
+        # An empty list is only trusted if no endpoint failed before one answered. HTTP 403 is
+        # expected on the endpoint of the other account type, unless all of them refuse
+        if any(status != 403 for status in early_errors) or (early_errors and not answered):
+            self.failed_sections.add("invoices")
         return last_valid
 
     async def async_get_activated_services(
@@ -994,6 +1008,8 @@ class UnipolMoveApiClient:
                     return [item for item in data if isinstance(item, dict)]
             except (UnipolMoveNotFoundError, UnipolMoveApiError) as err:
                 _LOGGER.debug("Card check %s unavailable: %s", path, err)
+                if err.status not in (403, 404):  # not offered to every account type
+                    self.failed_sections.add("card_alerts")
             return []
 
         unpaid, expired = await asyncio.gather(
@@ -1054,6 +1070,8 @@ class UnipolMoveApiClient:
                 continue
             except UnipolMoveApiError as err:
                 _LOGGER.debug("Support tickets unavailable for %s: %s", contract_id, err)
+                if err.status != 403:  # not offered to every account type
+                    self.failed_sections.add("tickets")
                 return []
         if isinstance(data, list):
             return [t for t in data if isinstance(t, dict)]

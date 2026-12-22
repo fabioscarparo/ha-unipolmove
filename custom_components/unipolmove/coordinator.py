@@ -577,6 +577,7 @@ def build_contract_data(
     raw_tickets: list[dict[str, Any]] | None = None,
     payment_cards: list[dict[str, Any]] | None = None,
     device_tracking: dict[str, list[dict[str, Any]]] | None = None,
+    unavailable_sections: set[str] | None = None,
     today: date | None = None,
 ) -> UnipolMoveContractData:
     """Aggregate all UnipolMove API responses into a structured snapshot."""
@@ -1045,6 +1046,7 @@ def build_contract_data(
         support_tickets=support_tickets,
         open_tickets_count=open_tickets_count,
         raw_movements=raw_movements,
+        unavailable_sections=sorted(unavailable_sections or ()),
         last_sync_utc=datetime.now(UTC).isoformat(),
     )
 
@@ -1104,6 +1106,7 @@ class UnipolMoveContractData:
     open_tickets_count: int = 0
     monthly_history_by_vehicle: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     raw_movements: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    unavailable_sections: list[str] = field(default_factory=list)
     last_sync_utc: str = ""
 
 
@@ -1118,6 +1121,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_HOURS)
         )
         self.contract_id: str = str(entry.data[CONF_CONTRACT_ID])
+        self._unavailable_sections: set[str] = set()
         super().__init__(
             hass,
             _LOGGER,
@@ -1148,6 +1152,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
     async def _async_update_data(self) -> UnipolMoveContractData:
         """Fetch latest contract, movement, invoice, and alert data concurrently."""
         started = time.monotonic()
+        self.api.failed_sections.clear()
         try:
             # Fetch the contract first: if the session expired since the last poll (or the
             # password changed), it is renewed (or rejected) once, before fanning out
@@ -1281,6 +1286,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             )
             if not agg_costs and fallback_agg:
                 agg_costs = fallback_agg
+                self.api.failed_sections.discard("costs")
         except UnipolMoveAuthError as err:
             raise ConfigEntryAuthFailed(
                 f"UnipolMove authentication failed: {err}"
@@ -1289,6 +1295,19 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             raise UpdateFailed(
                 f"Error communicating with UnipolMove API: {err}"
             ) from err
+
+        unavailable = set(self.api.failed_sections)
+        if unavailable != self._unavailable_sections:
+            if unavailable:
+                _LOGGER.warning(
+                    "UnipolMove did not return some data for %s, the related entities are "
+                    "unavailable until the next successful update: %s",
+                    self.contract_id,
+                    ", ".join(sorted(unavailable)),
+                )
+            else:
+                _LOGGER.info("UnipolMove data for %s is complete again", self.contract_id)
+            self._unavailable_sections = unavailable
 
         snapshot = build_contract_data(
             self.contract_id,
@@ -1304,6 +1323,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             raw_tickets=raw_tickets,
             payment_cards=payment_cards,
             device_tracking=device_tracking,
+            unavailable_sections=unavailable,
         )
         _LOGGER.debug(
             "UnipolMove update for %s completed in %.2fs (%d movements, %d invoices)",

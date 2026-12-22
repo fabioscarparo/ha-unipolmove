@@ -30,6 +30,7 @@ class UnipolMoveSensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[UnipolMoveContractData], Any]
     attrs_fn: Callable[[UnipolMoveContractData], dict[str, Any]] | None = None
+    sections: tuple[str, ...] = ()
 
 
 def _unbilled_total_attrs(data: UnipolMoveContractData) -> dict[str, Any]:
@@ -237,6 +238,7 @@ def _active_plan_attrs(data: UnipolMoveContractData) -> dict[str, Any]:
         "active_services": data.active_services,
         "open_support_tickets": data.open_tickets_count,
         "support_tickets": _cap_items_by_bytes(data.support_tickets[:10], 3_000),
+        "unavailable_sections": data.unavailable_sections,
         "last_sync_utc": data.last_sync_utc,
     }
 
@@ -275,6 +277,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:cash-clock",
         value_fn=lambda d: d.unbilled_total,
+        sections=("costs",),
         attrs_fn=_unbilled_total_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -285,6 +288,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:highway",
         value_fn=lambda d: d.unbilled_tolls,
+        sections=("costs",),
     ),
     UnipolMoveSensorDescription(
         key="unbilled_mobility",
@@ -294,6 +298,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:parking",
         value_fn=lambda d: d.unbilled_mobility,
+        sections=("costs",),
         attrs_fn=_unbilled_mobility_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -399,6 +404,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:alert-outline",
         value_fn=lambda d: len(d.anomalies),
+        sections=("anomalies",),
         attrs_fn=_anomalies_attrs,
     ),
     # --- Invoices ---
@@ -410,6 +416,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:receipt-text-outline",
         value_fn=lambda d: d.latest_invoice.get("amount") if d.latest_invoice else None,
+        sections=("invoices",),
         attrs_fn=_last_invoice_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -419,6 +426,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         options=INVOICE_STATUSES,
         icon="mdi:receipt-text-check",
         value_fn=lambda d: d.latest_invoice.get("status") if d.latest_invoice else None,
+        sections=("invoices",),
     ),
     UnipolMoveSensorDescription(
         key="unpaid_balance",
@@ -428,6 +436,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:cash-remove",
         value_fn=lambda d: d.unpaid_balance,
+        sections=("invoices",),
         attrs_fn=_unpaid_balance_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -437,6 +446,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:file-document-multiple-outline",
         value_fn=lambda d: len(d.invoices),
+        sections=("invoices",),
     ),
     # --- Contract & Devices ---
     UnipolMoveSensorDescription(
@@ -468,6 +478,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:lifebuoy",
         value_fn=lambda d: d.open_tickets_count,
+        sections=("tickets",),
         attrs_fn=_support_tickets_attrs,
     ),
 )
@@ -501,6 +512,7 @@ class UnipolMoveSensorEntity(UnipolMoveEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, description.translation_key or description.key)
         self.entity_description = description
+        self._required_sections = description.sections
 
     @property
     def native_value(self) -> Any:

@@ -133,7 +133,7 @@ class UnipolMoveConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = "unknown"
             return [], errors
         finally:
-            await session.close()
+            session.detach()
 
         return contracts, errors
 
@@ -166,7 +166,7 @@ class UnipolMoveConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected error validating UnipolMove contract ID")
             errors["base"] = "unknown"
         finally:
-            await session.close()
+            session.detach()
         return errors
 
     async def async_step_user(

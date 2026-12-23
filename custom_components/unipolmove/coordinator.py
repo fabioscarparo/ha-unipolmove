@@ -1136,7 +1136,9 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             entry.options.get(CONF_INVOICE_LIMIT, DEFAULT_INVOICE_LIMIT)
         )
         # Dedicated cookie jar per config entry prevents cross-account cookie leaks
-        self._session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar())
+        self._session = async_create_clientsession(
+            hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar()
+        )
         self.api = UnipolMoveApiClient(
             username=entry.data[CONF_USERNAME],
             password=entry.data[CONF_PASSWORD],
@@ -1145,9 +1147,9 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
         )
 
     async def async_close(self) -> None:
-        """Close the per-entry HTTP client session on unload."""
+        """Detach the per-entry HTTP client session on unload."""
         if not self._session.closed:
-            await self._session.close()
+            self._session.detach()
 
     async def _async_update_data(self) -> UnipolMoveContractData:
         """Fetch latest contract, movement, invoice, and alert data concurrently."""

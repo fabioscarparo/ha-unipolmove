@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+
+- Use `session.detach()` instead of `await session.close()` on custom Home Assistant `aiohttp` sessions in `config_flow.py` (thanks @mg-koios-cmd in #2) and `coordinator.py`, eliminating Home Assistant log warnings (`closes the Home Assistant aiohttp session` and `Unclosed client session`) during setup, reload, and unload.
+
 ## 1.0.2
 
 - Deduplicate session renewal across concurrent requests when portal cookies expire, and check the contract endpoint before fanning out parallel calls so a changed password triggers only a single login attempt instead of risking an account lockout (thanks @mg-koios-cmd in #1).

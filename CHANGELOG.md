@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+- Start immediately after a Home Assistant restart or an integration reload: entities are restored from the last contract snapshot, saved in `.storage`, while fresh data is fetched in the background instead of blocking setup on the UnipolMove portal. If the portal cannot be reached at startup, the integration retries after 30 seconds and then at increasing intervals (up to 10 minutes) rather than waiting for the next scheduled update.
+- Shorten the first data fetch after signing in by loading the gateway configuration and logging in at the same time, and by requesting the contract details together with the other sections when the session was just opened.
+- Delete the saved snapshot when the integration entry is removed.
+
 ## 1.0.3
 
 - Use `session.detach()` instead of `await session.close()` on custom Home Assistant `aiohttp` sessions in `config_flow.py` (thanks @mg-koios-cmd in #2) and `coordinator.py`, eliminating Home Assistant log warnings (`closes the Home Assistant aiohttp session` and `Unclosed client session`) during setup, reload, and unload.

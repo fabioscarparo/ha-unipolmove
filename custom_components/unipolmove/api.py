@@ -315,8 +315,21 @@ class UnipolMoveApiClient:
         return cookies
 
     async def async_login(self) -> SessionCookies:
-        """Authenticate against UnipolMove and obtain session cookies."""
-        await self._async_ensure_gateway_config()
+        """Authenticate against UnipolMove, loading the gateway headers at the same time."""
+        _, cookies = await asyncio.gather(
+            self._async_ensure_gateway_config(), self._async_post_login()
+        )
+        return cookies
+
+    async def async_open_session(self) -> bool:
+        """Sign in unless a session is already open. Return True if it was opened just now."""
+        if self._cookies is not None:
+            return False
+        await self._async_ensure_session()
+        return True
+
+    async def _async_post_login(self) -> SessionCookies:
+        """Submit the credentials and keep the session cookies they return."""
         url = f"{self._base_url}{LOGIN_PATH}"
         headers = {
             "Accept": "application/json, text/plain, */*",
@@ -404,12 +417,11 @@ class UnipolMoveApiClient:
         caller signs in again, the others reuse the session it obtained.
         """
         async with self._auth_lock:
-            gateway = await self._async_ensure_gateway_config()
             if self._cookies is None or self._cookies is expired:
                 cookies = await self.async_login()
             else:
                 cookies = self._cookies
-            return gateway, cookies
+            return await self._async_ensure_gateway_config(), cookies
 
     async def _async_request(
         self,

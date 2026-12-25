@@ -30,7 +30,11 @@ from .const import (
     SERVICE_EXPORT_MOVEMENTS_PDF,
     SERVICE_REFRESH,
 )
-from .coordinator import UnipolMoveDataUpdateCoordinator, parse_date_any
+from .coordinator import (
+    UnipolMoveDataUpdateCoordinator,
+    parse_date_any,
+    snapshot_store,
+)
 from .lovelace_card import async_register_cards
 
 _LOGGER = logging.getLogger(__name__)
@@ -427,20 +431,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnipolMoveConfigEntry) -
     await async_register_cards(hass)
 
     coordinator = UnipolMoveDataUpdateCoordinator(hass, entry)
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except Exception:
-        await coordinator.async_close()
-        raise
+    restored = await coordinator.async_restore_snapshot()
+    if not restored:
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except Exception:
+            await coordinator.async_close()
+            raise
 
     entry.runtime_data = coordinator
     entry.async_on_unload(coordinator.async_close)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if restored:
+        entry.async_create_background_task(
+            hass, coordinator.async_refresh_restored(), f"{DOMAIN}_refresh_restored"
+        )
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: UnipolMoveConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: UnipolMoveConfigEntry) -> None:
+    """Delete the saved contract snapshot together with its config entry."""
+    await snapshot_store(hass, entry.entry_id).async_remove()

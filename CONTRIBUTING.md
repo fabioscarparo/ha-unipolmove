@@ -36,6 +36,15 @@ to `/my.policy` or `/app/login`, the client re-authenticates once under an
 `UnipolMoveAuthError`, triggering Home Assistant's native re-authentication
 flow.
 
+### Startup
+
+Every successful update saves the contract snapshot with Home Assistant's `Store`
+(`.storage/unipolmove.<entry_id>`). At setup the coordinator restores it, so the
+platforms load without waiting for the portal, and a background task fetches
+fresh data, retrying until the portal answers. Setup waits for the portal only
+when there is no usable snapshot: on the first start, or after an update, since
+snapshots saved by another integration version are ignored.
+
 ### Read-Only Portal Endpoints Used
 
 - `GET /api/us/prv/tpd/telepedaggio-us/vendita/v3/catalogo/widget` (contract discovery)

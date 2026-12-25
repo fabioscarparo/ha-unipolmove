@@ -12,6 +12,7 @@ import unittest
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMP_DIR = REPO_ROOT / "custom_components" / "unipolmove"
@@ -51,6 +52,23 @@ def _load_modules() -> tuple[
         def __class_getitem__(cls, _item: Any) -> type:
             return cls
 
+    class _MemoryStore:
+        """In-memory Store that keeps JSON text, like the real one does on disk."""
+
+        files: dict[str, str] = {}
+
+        def __init__(self, _hass: Any, _version: int, key: str, **_kwargs: Any) -> None:
+            self.key = key
+
+        def __class_getitem__(cls, _item: Any) -> type:
+            return cls
+
+        async def async_load(self) -> Any:
+            return json.loads(self.files[self.key]) if self.key in self.files else None
+
+        async def async_save(self, data: Any) -> None:
+            self.files[self.key] = json.dumps(data)
+
     ha_stubs: dict[str, dict[str, Any]] = {
         "homeassistant": {},
         "homeassistant.components": {},
@@ -72,13 +90,17 @@ def _load_modules() -> tuple[
             "EntityCategory": _EnumStub(),
         },
         "homeassistant.core": {"HomeAssistant": object},
-        "homeassistant.exceptions": {"ConfigEntryAuthFailed": Exception},
+        "homeassistant.exceptions": {
+            "ConfigEntryAuthFailed": type("ConfigEntryAuthFailed", (Exception,), {}),
+            "HomeAssistantError": type("HomeAssistantError", (Exception,), {}),
+        },
         "homeassistant.helpers": {},
         "homeassistant.helpers.aiohttp_client": {
             "async_create_clientsession": lambda hass, **kwargs: None,
         },
         "homeassistant.helpers.device_registry": {"DeviceInfo": dict},
         "homeassistant.helpers.entity_platform": {"AddEntitiesCallback": Any},
+        "homeassistant.helpers.storage": {"Store": _MemoryStore},
         "homeassistant.helpers.update_coordinator": {
             "CoordinatorEntity": _GenericBase,
             "DataUpdateCoordinator": _GenericBase,
@@ -327,6 +349,23 @@ class TestUnipolMoveApiClient(unittest.TestCase):
         client = API_MOD.UnipolMoveApiClient("user@example.com", "wrong", session)
         with self.assertRaises(API_MOD.UnipolMoveAuthError):
             asyncio.run(client.async_login())
+
+    def test_login_does_not_wait_for_the_gateway_config(self) -> None:
+        login_started = asyncio.Event()
+
+        class _SlowConfig(_FakeResponse):
+            async def __aenter__(self) -> _FakeResponse:
+                await asyncio.wait_for(login_started.wait(), 1)
+                return self
+
+        def _login(*_args: Any) -> _FakeResponse:
+            login_started.set()
+            return _FakeResponse(200, {}, cookies={"MRHSession": "m", "LastMRH_Session": "l"})
+
+        session = _FakeSession([_SlowConfig(200, SAMPLE_ENV), _login])
+        client = API_MOD.UnipolMoveApiClient("user@example.com", "secret", session)
+        self.assertEqual(asyncio.run(client.async_login()).mrh_session, "m")
+        self.assertEqual(client._gateway.us_client_id, "us-id")
 
     def test_business_fallbacks_and_readonly_endpoints(self) -> None:
         session = _FakeSession(
@@ -951,6 +990,8 @@ class _PortalSession:
         self.logins = 0
         self.password_ok = True
         self.errors: dict[str, int] = {}
+        self.started: list[str] = []
+        self.started_before_first_answer = 0
         self.cookie_jar = None
 
     def get(self, url: str, **_kwargs: Any) -> _FakeResponse:
@@ -969,7 +1010,10 @@ class _PortalSession:
 
         class _Ctx:
             async def __aenter__(self) -> _FakeResponse:
+                outer.started.append(url)
                 await asyncio.sleep(0.01)  # let the parallel requests overlap
+                if not outer.started_before_first_answer:
+                    outer.started_before_first_answer = len(outer.started)
                 return outer._answer(url, kwargs["cookies"]["MRHSession"])
 
             async def __aexit__(self, *_exc: Any) -> None:
@@ -992,7 +1036,9 @@ class _PortalSession:
                 200, {"listaFatture": [{"numeroFattura": "F1", "importo": 20.0, "stato": "INSOLUTO"}]}
             )
         if url.endswith("/contratti/P1"):
-            return _FakeResponse(200, {"saldoDaAddebitare": {"saldoAbbonamento": 2.0}})
+            return _FakeResponse(
+                200, {"saldoDaAddebitare": {"saldoAbbonamento": 2.0, "dataAddebito": "2026-01-15"}}
+            )
         return _FakeResponse(200, {})
 
 
@@ -1007,6 +1053,8 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
         coord.invoice_limit = 24
         coord._unavailable_sections = set()
         coord.api = API_MOD.UnipolMoveApiClient("user@example.com", "secret", self.portal)
+        coord._store = COORD_MOD.snapshot_store(None, "entry1")
+        coord._store.files.clear()
         self.coord = coord
 
     def _update(self) -> Any:
@@ -1077,6 +1125,64 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
         self.assertEqual(self._update().unavailable_sections, [])
         self.portal.errors = {"fatture": 403}
         self.assertEqual(self._update().unavailable_sections, ["invoices"])
+
+    def test_only_a_session_left_from_the_last_poll_is_checked_first(self) -> None:
+        self._update()
+        self.assertGreater(self.portal.started_before_first_answer, 4)
+        self.portal.started.clear()
+        self.portal.started_before_first_answer = 0
+        self._update()
+        self.assertEqual(self.portal.started_before_first_answer, 1)
+        self.assertTrue(self.portal.started[0].endswith("/contratti/P1"))
+
+    def test_saved_snapshot_is_restored_unchanged(self) -> None:
+        self.assertFalse(asyncio.run(self.coord.async_restore_snapshot()))
+        saved = self._update()
+        self.assertEqual(saved.next_debit_date, date(2026, 1, 15))
+        self.coord.data = None
+        self.assertTrue(asyncio.run(self.coord.async_restore_snapshot()))
+        self.assertEqual(self.coord.data, saved)
+        self.assertTrue(self._entity("unbilled_total").available)
+
+    def test_snapshot_of_another_version_or_shape_is_ignored(self) -> None:
+        self._update()
+        self.coord.data = None
+        files = self.coord._store.files
+        good = json.loads(files[self.coord._store.key])
+        for bad in (
+            {**good, "integration_version": "0.0.1"},
+            {**good, "snapshot": {**good["snapshot"], "unknown_field": 1}},
+            {**good, "snapshot": {"next_debit_date": None}},
+            {"integration_version": good["integration_version"]},
+        ):
+            files[self.coord._store.key] = json.dumps(bad)
+            self.assertFalse(asyncio.run(self.coord.async_restore_snapshot()))
+            self.assertIsNone(self.coord.data)
+
+    def _refresh_restored(self, outcomes: list[Exception | None]) -> int:
+        """Run the refresh of a restored snapshot against a list of outcomes, count attempts."""
+        attempts = 0
+
+        async def _refresh() -> None:
+            nonlocal attempts
+            error = outcomes[attempts]
+            attempts += 1
+            self.coord.last_update_success = error is None
+            self.coord.last_exception = error
+
+        self.coord.async_refresh = _refresh
+        with mock.patch.object(COORD_MOD, "_RESTORED_RETRY_DELAY", 0):
+            asyncio.run(self.coord.async_refresh_restored())
+        return attempts
+
+    def test_restored_snapshot_is_refreshed_until_the_portal_answers(self) -> None:
+        offline = COORD_MOD.UpdateFailed("offline")
+        self.assertEqual(self._refresh_restored([None]), 1)
+        self.assertEqual(self._refresh_restored([offline, offline, None]), 3)
+
+    def test_rejected_password_is_not_retried_after_a_restore(self) -> None:
+        rejected = COORD_MOD.ConfigEntryAuthFailed("rejected")
+        self.assertEqual(self._refresh_restored([rejected]), 1)
 
 
 if __name__ == "__main__":

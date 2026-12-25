@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 DOMAIN = "unipolmove"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 BASE_URL = "https://www.unipolmove.it"
 PORTAL_URL = "https://www.unipolmove.it/app/post-vendita/homepage"

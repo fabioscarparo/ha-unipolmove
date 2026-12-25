@@ -6,7 +6,7 @@ import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -14,8 +14,9 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
@@ -33,9 +34,16 @@ from .const import (
     DEFAULT_MOVEMENT_INTERVAL,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
+    VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_STORAGE_VERSION = 1
+
+# Seconds between attempts to replace a restored snapshot, doubled up to the maximum
+_RESTORED_RETRY_DELAY = 30
+_RESTORED_RETRY_MAX_DELAY = 600
 
 _ITALIAN_MONTHS = {
     "gennaio": 1,
@@ -1109,6 +1117,31 @@ class UnipolMoveContractData:
     unavailable_sections: list[str] = field(default_factory=list)
     last_sync_utc: str = ""
 
+    def as_stored(self) -> dict[str, Any]:
+        """Return the snapshot as JSON-serializable data."""
+        stored = {f.name: getattr(self, f.name) for f in fields(self)}
+        if self.next_debit_date is not None:
+            stored["next_debit_date"] = self.next_debit_date.isoformat()
+        return stored
+
+    @classmethod
+    def from_stored(cls, stored: dict[str, Any]) -> UnipolMoveContractData:
+        """Rebuild a snapshot from the data returned by `as_stored`."""
+        return cls(
+            **{**stored, "next_debit_date": parse_date_any(stored["next_debit_date"])}
+        )
+
+
+def snapshot_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Return the store keeping the last contract snapshot of a config entry."""
+    return Store(
+        hass,
+        _STORAGE_VERSION,
+        f"{DOMAIN}.{entry_id}",
+        private=True,
+        atomic_writes=True,
+    )
+
 
 class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractData]):
     """Coordinator managing UnipolMove API polling for one contract."""
@@ -1145,6 +1178,38 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             session=self._session,
             language=hass.config.language or "en-US",
         )
+        self._store = snapshot_store(hass, entry.entry_id)
+
+    async def async_restore_snapshot(self) -> bool:
+        """Load the last saved snapshot, so setup does not have to wait for the portal.
+
+        Snapshots saved by another version are ignored, as their content may differ.
+        """
+        try:
+            stored = await self._store.async_load()
+            if not stored or stored["integration_version"] != VERSION:
+                return False
+            self.data = UnipolMoveContractData.from_stored(stored["snapshot"])
+        except (HomeAssistantError, KeyError, TypeError, ValueError) as err:
+            _LOGGER.debug("Ignoring the saved snapshot of %s: %s", self.contract_id, err)
+            return False
+        return True
+
+    async def async_refresh_restored(self) -> None:
+        """Replace a restored snapshot with fresh data, retrying until the portal answers.
+
+        The network may not be up yet when Home Assistant starts, and the next scheduled
+        update is hours away.
+        """
+        await self.async_refresh()
+        delay = _RESTORED_RETRY_DELAY
+        while not self.last_update_success and not isinstance(
+            self.last_exception, ConfigEntryAuthFailed
+        ):
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, _RESTORED_RETRY_MAX_DELAY)
+            if not self.last_update_success:
+                await self.async_refresh()
 
     async def async_close(self) -> None:
         """Detach the per-entry HTTP client session on unload."""
@@ -1156,11 +1221,22 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
         started = time.monotonic()
         self.api.failed_sections.clear()
         try:
-            # Fetch the contract first: if the session expired since the last poll (or the
-            # password changed), it is renewed (or rejected) once, before fanning out
-            details = await self.api.async_get_contract_details(self.contract_id)
+            # Check a session left from the last poll on the contract alone: if it expired (or
+            # the password changed), it is renewed (or rejected) once, before fanning out.
+            # A session opened just now is known to be good and needs no extra round trip
+            checked_details: dict[str, Any] | None = None
+            if not await self.api.async_open_session():
+                checked_details = await self.api.async_get_contract_details(
+                    self.contract_id
+                )
+
+            async def _fetch_details() -> dict[str, Any]:
+                if checked_details is not None:
+                    return checked_details
+                return await self.api.async_get_contract_details(self.contract_id)
 
             async def _fetch_profile_branch() -> tuple[
+                dict[str, Any],
                 dict[str, Any],
                 list[dict[str, Any]],
                 list[dict[str, Any]],
@@ -1168,12 +1244,13 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
                 list[dict[str, Any]],
                 dict[str, list[dict[str, Any]]],
             ]:
-                profile_res = await self.api.async_get_contract_profile(
-                    self.contract_id
+                details_res, profile_res = await asyncio.gather(
+                    _fetch_details(),
+                    self.api.async_get_contract_profile(self.contract_id),
                 )
                 raw_devices = (
                     profile_res.get("dispositivi")
-                    or details.get("dispositivi")
+                    or details_res.get("dispositivi")
                     or []
                 )
                 plates = [
@@ -1251,6 +1328,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
                     _fetch_tracking(),
                 )
                 return (
+                    details_res,
                     profile_res,
                     services_res,
                     unpaid_res,
@@ -1261,6 +1339,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
 
             (
                 (
+                    details,
                     profile,
                     raw_services,
                     unpaid_cards,
@@ -1333,5 +1412,8 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             time.monotonic() - started,
             len(snapshot.movements),
             len(snapshot.invoices),
+        )
+        await self._store.async_save(
+            {"integration_version": VERSION, "snapshot": snapshot.as_stored()}
         )
         return snapshot

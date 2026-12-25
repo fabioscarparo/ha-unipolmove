@@ -219,6 +219,12 @@ cache if the card does not show up immediately.
 The integration polls the UnipolMove API every **3 hours** by default
 (configurable between 1 and 24 hours).
 
+The last contract data, including movements and license plates, is saved in Home
+Assistant's private `.storage` folder. After a restart, entities show it right
+away while fresh data is fetched in the background. The first start after
+installing or updating the integration still waits for the portal. The saved
+data is deleted when you remove the integration.
+
 ## Troubleshooting
 
 ### Sign-in errors

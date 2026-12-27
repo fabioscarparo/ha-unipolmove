@@ -41,9 +41,9 @@ flow.
 Every successful update saves the contract snapshot with Home Assistant's `Store`
 (`.storage/unipolmove.<entry_id>`). At setup the coordinator restores it, so the
 platforms load without waiting for the portal, and a background task fetches
-fresh data. Setup waits for the portal only when there is no usable snapshot: on
-the first start, or after an update, since snapshots saved by another
-integration version are ignored.
+fresh data. Setup waits for the portal only when there is no usable snapshot.
+Increase `_STORAGE_VERSION` in `coordinator.py` when the content of the snapshot
+changes, so the ones saved by older versions are ignored.
 
 ### Portal Outages
 
@@ -52,6 +52,11 @@ error is reported. When an update fails, the coordinator shortens its
 `update_interval` to 30 seconds, doubles it at every further failure up to 10
 minutes, and restores the configured interval after the first success. A
 rejected password is never retried: it starts the re-authentication flow.
+
+Only the contract details and profile are essential. Any other section that
+fails, movements included, is listed in `unavailable_sections`: the entities
+that need it become unavailable, and the update is repeated with the same delays
+up to the configured interval.
 
 ### Read-Only Portal Endpoints Used
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6
+
+- Keep working when only the movements service of the UnipolMove portal is down: balances, invoices, contract, and devices stay up to date, and only the spend, transit, and last movement sensors become unavailable. Until now a failing movements request blocked the whole integration, setup included.
+- Keep the saved contract snapshot across integration updates, so the first start after an update no longer depends on the portal answering.
+- Repeat an incomplete update after 30 seconds, then at increasing intervals up to the configured one, instead of leaving the missing sections unavailable until the next scheduled update.
+- `scripts/verify_access.py`: when the movements request fails, try narrower queries and show which ones the portal answers.
+
 ## 1.0.5
 
 - Ride out brief UnipolMove portal outages: requests answered with HTTP 502, 503, or 504 are repeated twice within the same update, after 1 and 3 seconds, instead of failing the whole update at the first error.

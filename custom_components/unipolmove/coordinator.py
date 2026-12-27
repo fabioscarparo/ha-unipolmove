@@ -34,14 +34,15 @@ from .const import (
     DEFAULT_MOVEMENT_INTERVAL,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
-    VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
+# Increase it when the content of a saved snapshot changes: older ones are then ignored
 _STORAGE_VERSION = 1
 
-# Delay before trying a failed update again, doubled at every failure up to the maximum
+# Delay before repeating a failed or incomplete update, doubled every time. The maximum is
+# for failed updates: incomplete ones slow down to the configured interval
 _RETRY_INTERVAL = timedelta(seconds=30)
 _MAX_RETRY_INTERVAL = timedelta(minutes=10)
 
@@ -1156,6 +1157,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
         self.contract_id: str = str(entry.data[CONF_CONTRACT_ID])
         self._unavailable_sections: set[str] = set()
         self._poll_interval = timedelta(hours=max(1, scan_hours))
+        self._retry_interval: timedelta | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -1182,16 +1184,19 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
         self._store = snapshot_store(hass, entry.entry_id)
 
     async def async_restore_snapshot(self) -> bool:
-        """Load the last saved snapshot, so setup does not have to wait for the portal.
-
-        Snapshots saved by another version are ignored, as their content may differ.
-        """
+        """Load the last saved snapshot, so setup does not have to wait for the portal."""
         try:
             stored = await self._store.async_load()
-            if not stored or stored["integration_version"] != VERSION:
+            if not stored:
                 return False
             self.data = UnipolMoveContractData.from_stored(stored["snapshot"])
-        except (HomeAssistantError, KeyError, TypeError, ValueError) as err:
+        except (
+            HomeAssistantError,
+            KeyError,
+            NotImplementedError,  # saved with an older _STORAGE_VERSION
+            TypeError,
+            ValueError,
+        ) as err:
             _LOGGER.debug("Ignoring the saved snapshot of %s: %s", self.contract_id, err)
             return False
         return True
@@ -1202,21 +1207,24 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             self._session.detach()
 
     async def _async_update_data(self) -> UnipolMoveContractData:
-        """Fetch a new snapshot; if that fails, try again soon as the next poll is hours away."""
+        """Fetch a new snapshot, repeating soon a failed or incomplete update."""
         try:
             snapshot = await self._async_fetch_snapshot()
         except UpdateFailed:
-            self.update_interval = (
-                _RETRY_INTERVAL
-                if self.update_interval == self._poll_interval
-                else min(self.update_interval * 2, _MAX_RETRY_INTERVAL)
-            )
+            self._retry_soon(_MAX_RETRY_INTERVAL)
             raise
-        self.update_interval = self._poll_interval
-        await self._store.async_save(
-            {"integration_version": VERSION, "snapshot": snapshot.as_stored()}
-        )
+        if snapshot.unavailable_sections:
+            self._retry_soon(self._poll_interval)
+        else:
+            self._retry_interval = None
+            self.update_interval = self._poll_interval
+        await self._store.async_save({"snapshot": snapshot.as_stored()})
         return snapshot
+
+    def _retry_soon(self, maximum: timedelta) -> None:
+        """Bring the next update forward, waiting longer every time up to the maximum."""
+        delay = self._retry_interval * 2 if self._retry_interval else _RETRY_INTERVAL
+        self._retry_interval = self.update_interval = min(delay, maximum)
 
     async def _async_fetch_snapshot(self) -> UnipolMoveContractData:
         """Fetch latest contract, movement, invoice, and alert data concurrently."""
@@ -1236,6 +1244,19 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
                 if checked_details is not None:
                     return checked_details
                 return await self.api.async_get_contract_details(self.contract_id)
+
+            async def _fetch_movements() -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                try:
+                    return await self.api.async_get_all_movements(
+                        self.contract_id, interval=self.movement_interval
+                    )
+                except UnipolMoveAuthError:
+                    raise
+                except UnipolMoveApiError as err:
+                    _LOGGER.debug("Movements unavailable for %s: %s", self.contract_id, err)
+                    self.api.failed_sections.add("movements")
+                    # Keep the known ones, so they are not lost from the saved snapshot
+                    return self.data.raw_movements if self.data else [], {}
 
             async def _fetch_profile_branch() -> tuple[
                 dict[str, Any],
@@ -1357,10 +1378,7 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             ) = await asyncio.gather(
                 _fetch_profile_branch(),
                 self.api.async_get_aggregate_costs(self.contract_id),
-                self.api.async_get_all_movements(
-                    self.contract_id,
-                    interval=self.movement_interval,
-                ),
+                _fetch_movements(),
                 self.api.async_get_anomaly_movements(self.contract_id),
                 self.api.async_get_invoices(
                     self.contract_id, limit=self.invoice_limit

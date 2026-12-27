@@ -19,8 +19,10 @@ import getpass
 import importlib.util
 import json
 import sys
+import time
 import types
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 
@@ -44,6 +46,50 @@ def _load_modules():
         spec.loader.exec_module(mod)
         mods[mod_name] = mod
     return mods["const"], mods["api"]
+
+
+async def _fetch_movements(api_mod: Any, client: Any, cid: str) -> list[dict[str, Any]]:
+    """Fetch the yearly movements; if the portal fails, show which narrower queries it answers."""
+    try:
+        movements, _ = await client.async_get_all_movements(cid, interval="ULTIMO_ANNO")
+        return movements
+    except api_mod.UnipolMoveAuthError:
+        raise
+    except api_mod.UnipolMoveApiError as err:
+        print(f"Movements request failed (HTTP {err.status or 'timeout'}). Trying narrower queries:")
+    client.failed_sections.add("movements")
+    api_mod._GATEWAY_RETRY_DELAYS = ()  # show the first answer to each query
+    for version, template in (
+        ("v7", api_mod._MOVEMENTS_V7_PATH),
+        ("v6", api_mod._MOVEMENTS_V6_PATH),
+    ):
+        for interval, limit in (
+            ("ULTIMO_ANNO", 100),
+            ("ULTIMO_ANNO", 10),
+            ("ULTIMI_6_MESI", 100),
+            ("ULTIMO_MESE", 100),
+        ):
+            started = time.monotonic()
+            try:
+                data = await client._async_request(
+                    "GET",
+                    template.format(contract_id=cid),
+                    params={
+                        "offset": "1",
+                        "limite": str(limit),
+                        "intervallo": interval,
+                        "ordinaPer": "date-D",
+                        "statoPagamento": "0,1,3,4",
+                    },
+                    referer="https://www.unipolmove.it/app/post-vendita/homepage/movements",
+                )
+                items = data.get("listaMovimenti") if isinstance(data, dict) else None
+                result = f"ok, {len(items or [])} movements"
+            except api_mod.UnipolMoveApiError as err:
+                result = f"failed, HTTP {err.status or 'timeout'}"
+            elapsed = time.monotonic() - started
+            print(f"  {version} {interval:<13} limit={limit:<3} {elapsed:5.1f}s  {result}")
+    return []
 
 
 async def main(save_raw: bool, contract_override: str | None) -> int:
@@ -76,7 +122,7 @@ async def main(save_raw: bool, contract_override: str | None) -> int:
             details = await client.async_get_contract_details(cid)
             profile = await client.async_get_contract_profile(cid)
             agg = await client.async_get_aggregate_costs(cid)
-            movements, _ = await client.async_get_all_movements(cid, interval="ULTIMO_ANNO")
+            movements = await _fetch_movements(api_mod, client, cid)
             anomalies = await client.async_get_anomaly_movements(cid)
             invoices = await client.async_get_invoices(cid, limit=12)
             plates = [

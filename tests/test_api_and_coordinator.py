@@ -1032,6 +1032,8 @@ class _PortalSession:
                 return _FakeResponse(status, {})
         if url.endswith("/profilo"):
             return _FakeResponse(200, {"datiCliente": {"pagamentoIban": {"a": 1}}})
+        if url.endswith("/movimenti"):
+            return _FakeResponse(200, {"listaMovimenti": [{"saldo": 1.5, "tipologia": "PEDAGGIO"}]})
         if url.endswith("/costiAggregati"):
             return _FakeResponse(200, {"importoScontatoTransiti": 12.5})
         if url.endswith("/v3/contratti/P1/fatture"):
@@ -1056,6 +1058,8 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
         coord.invoice_limit = 24
         coord._unavailable_sections = set()
         coord._poll_interval = coord.update_interval = timedelta(hours=3)
+        coord._retry_interval = None
+        coord.data = None
         coord.api = API_MOD.UnipolMoveApiClient("user@example.com", "secret", self.portal)
         coord._store = COORD_MOD.snapshot_store(None, "entry1")
         coord._store.files.clear()
@@ -1148,20 +1152,49 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
         self.assertEqual(self.coord.data, saved)
         self.assertTrue(self._entity("unbilled_total").available)
 
-    def test_snapshot_of_another_version_or_shape_is_ignored(self) -> None:
+    def test_unusable_snapshot_is_ignored(self) -> None:
         self._update()
         self.coord.data = None
         files = self.coord._store.files
-        good = json.loads(files[self.coord._store.key])
-        for bad in (
-            {**good, "integration_version": "0.0.1"},
-            {**good, "snapshot": {**good["snapshot"], "unknown_field": 1}},
-            {**good, "snapshot": {"next_debit_date": None}},
-            {"integration_version": good["integration_version"]},
-        ):
+        good = json.loads(files[self.coord._store.key])["snapshot"]
+        for bad in ({"snapshot": {**good, "unknown_field": 1}}, {"snapshot": {"next_debit_date": None}}, {"other": 1}):
             files[self.coord._store.key] = json.dumps(bad)
             self.assertFalse(asyncio.run(self.coord.async_restore_snapshot()))
             self.assertIsNone(self.coord.data)
+
+    def test_movements_outage_leaves_the_rest_working(self) -> None:
+        self.portal.errors = {"/movimenti": 502}
+        with mock.patch.object(API_MOD, "_GATEWAY_RETRY_DELAYS", ()):
+            data = self._update()
+            self.assertEqual(data.unavailable_sections, ["anomalies", "movements"])
+            for key in ("current_month_spend", "yearly_spend", "average_monthly_spend", "monthly_transits",
+                        "yearly_transits", "last_movement_amount", "last_movement_route", "last_movement_date"):
+                self.assertFalse(self._entity(key).available, key)
+            for key in ("subscription_fee", "unbilled_total", "invoice_count", "contract_status"):
+                self.assertTrue(self._entity(key).available, key)
+
+            self.portal.errors = {}
+            self.assertEqual(len(self._update().raw_movements), 1)
+            self.assertTrue(self._entity("yearly_spend").available)
+
+            self.portal.errors = {"/movimenti": 502}
+            self.assertEqual(len(self._update().raw_movements), 1)  # not lost from the snapshot
+            self.assertFalse(self._entity("yearly_spend").available)
+
+    def test_incomplete_update_is_repeated_slowing_down_to_the_poll_interval(self) -> None:
+        poll = self.coord.update_interval
+        self.portal.errors = {"fatture": 500}
+        minutes = []
+        for _ in range(11):
+            self._update()
+            minutes.append(self.coord.update_interval.total_seconds() / 60)
+        self.assertEqual(minutes, [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 180, 180])
+        self.portal.errors = {}
+        self._update()
+        self.assertEqual(self.coord.update_interval, poll)
+        self.portal.errors = {"fatture": 500}
+        self._update()
+        self.assertEqual(self.coord.update_interval, timedelta(seconds=30))
 
     def test_brief_gateway_error_is_retried_within_the_update(self) -> None:
         self.portal.errors = {"/profilo": 502, "costiAggregati": 503}

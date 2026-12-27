@@ -337,6 +337,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:currency-eur",
         value_fn=lambda d: d.current_month_spend,
+        sections=("movements",),
         attrs_fn=_current_month_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -348,6 +349,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:chart-bar",
         value_fn=lambda d: d.yearly_spend,
+        sections=("movements",),
         attrs_fn=_yearly_spend_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -358,6 +360,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:chart-line",
         value_fn=lambda d: d.average_monthly_spend,
+        sections=("movements",),
     ),
     UnipolMoveSensorDescription(
         key="monthly_transits",
@@ -365,6 +368,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         icon="mdi:counter",
         value_fn=lambda d: d.current_month_transits,
+        sections=("movements",),
     ),
     UnipolMoveSensorDescription(
         key="yearly_transits",
@@ -372,6 +376,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         icon="mdi:map-marker-distance",
         value_fn=lambda d: d.yearly_transits,
+        sections=("movements",),
         attrs_fn=_yearly_transits_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -382,6 +387,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         suggested_display_precision=2,
         icon="mdi:road-variant",
         value_fn=lambda d: d.latest_movement.get("amount") if d.latest_movement else None,
+        sections=("movements",),
         attrs_fn=_last_movement_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -389,6 +395,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         translation_key="last_movement_route",
         icon="mdi:sign-direction",
         value_fn=lambda d: d.latest_movement.get("route") if d.latest_movement else None,
+        sections=("movements",),
         attrs_fn=_last_route_attrs,
     ),
     UnipolMoveSensorDescription(
@@ -397,6 +404,7 @@ SENSOR_DESCRIPTIONS: tuple[UnipolMoveSensorDescription, ...] = (
         device_class=SensorDeviceClass.DATE,
         icon="mdi:calendar-today",
         value_fn=lambda d: d.latest_movement.get("date") if d.latest_movement else None,
+        sections=("movements",),
     ),
     UnipolMoveSensorDescription(
         key="anomaly_movements_count",

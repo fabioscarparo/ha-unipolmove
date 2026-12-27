@@ -10,7 +10,7 @@ import sys
 import types
 import unittest
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from unittest import mock
 
@@ -104,7 +104,7 @@ def _load_modules() -> tuple[
         "homeassistant.helpers.update_coordinator": {
             "CoordinatorEntity": _GenericBase,
             "DataUpdateCoordinator": _GenericBase,
-            "UpdateFailed": Exception,
+            "UpdateFailed": type("UpdateFailed", (Exception,), {}),
         },
     }
     for mod_name, attrs in ha_stubs.items():
@@ -990,6 +990,7 @@ class _PortalSession:
         self.logins = 0
         self.password_ok = True
         self.errors: dict[str, int] = {}
+        self.failures_left: int | None = None  # None: `errors` never stop
         self.started: list[str] = []
         self.started_before_first_answer = 0
         self.cookie_jar = None
@@ -1025,7 +1026,9 @@ class _PortalSession:
         if sid not in self.valid:
             return _FakeResponse(200, "<html>login</html>", url="https://www.unipolmove.it/app/login")
         for fragment, status in self.errors.items():
-            if fragment in url:
+            if fragment in url and self.failures_left != 0:
+                if self.failures_left is not None:
+                    self.failures_left -= 1
                 return _FakeResponse(status, {})
         if url.endswith("/profilo"):
             return _FakeResponse(200, {"datiCliente": {"pagamentoIban": {"a": 1}}})
@@ -1052,6 +1055,7 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
         coord.movement_interval = "ULTIMO_ANNO"
         coord.invoice_limit = 24
         coord._unavailable_sections = set()
+        coord._poll_interval = coord.update_interval = timedelta(hours=3)
         coord.api = API_MOD.UnipolMoveApiClient("user@example.com", "secret", self.portal)
         coord._store = COORD_MOD.snapshot_store(None, "entry1")
         coord._store.files.clear()
@@ -1159,30 +1163,39 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
             self.assertFalse(asyncio.run(self.coord.async_restore_snapshot()))
             self.assertIsNone(self.coord.data)
 
-    def _refresh_restored(self, outcomes: list[Exception | None]) -> int:
-        """Run the refresh of a restored snapshot against a list of outcomes, count attempts."""
-        attempts = 0
+    def test_brief_gateway_error_is_retried_within_the_update(self) -> None:
+        self.portal.errors = {"/profilo": 502, "costiAggregati": 503}
+        self.portal.failures_left = 2
+        with mock.patch.object(API_MOD, "_GATEWAY_RETRY_DELAYS", (0, 0)):
+            self.assertEqual(self._update().unavailable_sections, [])
+        self.assertEqual(self.portal.logins, 1)
 
-        async def _refresh() -> None:
-            nonlocal attempts
-            error = outcomes[attempts]
-            attempts += 1
-            self.coord.last_update_success = error is None
-            self.coord.last_exception = error
+    def test_only_gateway_errors_on_reads_are_retried(self) -> None:
+        api = self.coord.api
+        for method, status, attempts in (("GET", 502, 3), ("GET", 500, 1), ("POST", 502, 1)):
+            self.portal.errors = {"/profilo": status}
+            self.portal.started.clear()
+            with (
+                self.subTest(method=method, status=status),
+                mock.patch.object(API_MOD, "_GATEWAY_RETRY_DELAYS", (0, 0)),
+            ):
+                with self.assertRaisesRegex(API_MOD.UnipolMoveApiError, f"{status} calling /x/profilo"):
+                    asyncio.run(api._async_request(method, "/x/profilo"))
+                self.assertEqual(len(self.portal.started), attempts)
 
-        self.coord.async_refresh = _refresh
-        with mock.patch.object(COORD_MOD, "_RESTORED_RETRY_DELAY", 0):
-            asyncio.run(self.coord.async_refresh_restored())
-        return attempts
-
-    def test_restored_snapshot_is_refreshed_until_the_portal_answers(self) -> None:
-        offline = COORD_MOD.UpdateFailed("offline")
-        self.assertEqual(self._refresh_restored([None]), 1)
-        self.assertEqual(self._refresh_restored([offline, offline, None]), 3)
-
-    def test_rejected_password_is_not_retried_after_a_restore(self) -> None:
-        rejected = COORD_MOD.ConfigEntryAuthFailed("rejected")
-        self.assertEqual(self._refresh_restored([rejected]), 1)
+    def test_failed_update_is_tried_again_soon_until_it_succeeds(self) -> None:
+        poll = self.coord.update_interval
+        self.portal.errors = {"/profilo": 502}
+        seconds = []
+        with mock.patch.object(API_MOD, "_GATEWAY_RETRY_DELAYS", ()):
+            for _ in range(7):
+                with self.assertRaises(COORD_MOD.UpdateFailed):
+                    self._update()
+                seconds.append(self.coord.update_interval.total_seconds())
+        self.assertEqual(seconds, [30, 60, 120, 240, 480, 600, 600])
+        self.portal.errors = {}
+        self._update()
+        self.assertEqual(self.coord.update_interval, poll)
 
 
 if __name__ == "__main__":

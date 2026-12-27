@@ -41,9 +41,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _STORAGE_VERSION = 1
 
-# Seconds between attempts to replace a restored snapshot, doubled up to the maximum
-_RESTORED_RETRY_DELAY = 30
-_RESTORED_RETRY_MAX_DELAY = 600
+# Delay before trying a failed update again, doubled at every failure up to the maximum
+_RETRY_INTERVAL = timedelta(seconds=30)
+_MAX_RETRY_INTERVAL = timedelta(minutes=10)
 
 _ITALIAN_MONTHS = {
     "gennaio": 1,
@@ -1155,11 +1155,12 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
         )
         self.contract_id: str = str(entry.data[CONF_CONTRACT_ID])
         self._unavailable_sections: set[str] = set()
+        self._poll_interval = timedelta(hours=max(1, scan_hours))
         super().__init__(
             hass,
             _LOGGER,
             name=f"{DOMAIN}_{self.contract_id}",
-            update_interval=timedelta(hours=max(1, scan_hours)),
+            update_interval=self._poll_interval,
             config_entry=entry,
         )
         self.movement_interval: str = str(
@@ -1195,28 +1196,29 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             return False
         return True
 
-    async def async_refresh_restored(self) -> None:
-        """Replace a restored snapshot with fresh data, retrying until the portal answers.
-
-        The network may not be up yet when Home Assistant starts, and the next scheduled
-        update is hours away.
-        """
-        await self.async_refresh()
-        delay = _RESTORED_RETRY_DELAY
-        while not self.last_update_success and not isinstance(
-            self.last_exception, ConfigEntryAuthFailed
-        ):
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, _RESTORED_RETRY_MAX_DELAY)
-            if not self.last_update_success:
-                await self.async_refresh()
-
     async def async_close(self) -> None:
         """Detach the per-entry HTTP client session on unload."""
         if not self._session.closed:
             self._session.detach()
 
     async def _async_update_data(self) -> UnipolMoveContractData:
+        """Fetch a new snapshot; if that fails, try again soon as the next poll is hours away."""
+        try:
+            snapshot = await self._async_fetch_snapshot()
+        except UpdateFailed:
+            self.update_interval = (
+                _RETRY_INTERVAL
+                if self.update_interval == self._poll_interval
+                else min(self.update_interval * 2, _MAX_RETRY_INTERVAL)
+            )
+            raise
+        self.update_interval = self._poll_interval
+        await self._store.async_save(
+            {"integration_version": VERSION, "snapshot": snapshot.as_stored()}
+        )
+        return snapshot
+
+    async def _async_fetch_snapshot(self) -> UnipolMoveContractData:
         """Fetch latest contract, movement, invoice, and alert data concurrently."""
         started = time.monotonic()
         self.api.failed_sections.clear()
@@ -1412,8 +1414,5 @@ class UnipolMoveDataUpdateCoordinator(DataUpdateCoordinator[UnipolMoveContractDa
             time.monotonic() - started,
             len(snapshot.movements),
             len(snapshot.invoices),
-        )
-        await self._store.async_save(
-            {"integration_version": VERSION, "snapshot": snapshot.as_stored()}
         )
         return snapshot

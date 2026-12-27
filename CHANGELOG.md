@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5
+
+- Ride out brief UnipolMove portal outages: requests answered with HTTP 502, 503, or 504 are repeated twice within the same update, after 1 and 3 seconds, instead of failing the whole update at the first error.
+- When an update still fails, try again after 30 seconds and then at increasing intervals (up to 10 minutes) until the portal answers. Previously this happened only at startup, and a failed scheduled update left the entities unavailable until the next one, 3 hours later by default.
+- Include the failing endpoint in the log when the portal answers with a server error.
+
 ## 1.0.4
 
 - Start immediately after a Home Assistant restart or an integration reload: entities are restored from the last contract snapshot, saved in `.storage`, while fresh data is fetched in the background instead of blocking setup on the UnipolMove portal. If the portal cannot be reached at startup, the integration retries after 30 seconds and then at increasing intervals (up to 10 minutes) rather than waiting for the next scheduled update.

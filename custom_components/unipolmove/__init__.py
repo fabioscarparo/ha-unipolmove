@@ -446,7 +446,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: UnipolMoveConfigEntry) -
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if restored:
         entry.async_create_background_task(
-            hass, coordinator.async_refresh_restored(), f"{DOMAIN}_refresh_restored"
+            hass, coordinator.async_refresh(), f"{DOMAIN}_refresh_restored"
         )
     return True
 

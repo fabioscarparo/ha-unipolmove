@@ -28,6 +28,10 @@ _LOGGER = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=30)
 _OPTIONAL_TIMEOUT = aiohttp.ClientTimeout(total=15)
 _MOVEMENTS_CONCURRENCY = 4
+# Statuses the portal gateway returns while a service behind it is briefly unreachable, and
+# the seconds to wait before each new attempt
+_GATEWAY_ERROR_STATUSES = (502, 503, 504)
+_GATEWAY_RETRY_DELAYS = (1, 3)
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -423,7 +427,19 @@ class UnipolMoveApiClient:
                 cookies = self._cookies
             return await self._async_ensure_gateway_config(), cookies
 
-    async def _async_request(
+    async def _async_request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """Perform an authenticated API request, repeating reads the gateway did not answer."""
+        for delay in _GATEWAY_RETRY_DELAYS if method == "GET" else ():
+            try:
+                return await self._async_request_once(method, path, **kwargs)
+            except UnipolMoveApiError as err:
+                if err.status not in _GATEWAY_ERROR_STATUSES:
+                    raise
+                _LOGGER.debug("%s; trying again in %ss", err, delay)
+            await asyncio.sleep(delay)
+        return await self._async_request_once(method, path, **kwargs)
+
+    async def _async_request_once(
         self,
         method: str,
         path: str,
@@ -438,7 +454,7 @@ class UnipolMoveApiClient:
         retry_on_403: bool = True,
         timeout: aiohttp.ClientTimeout = _DEFAULT_TIMEOUT,
     ) -> Any:
-        """Perform an authenticated API request with automatic re-login on session expiry."""
+        """Send one authenticated API request, signing in again if the session expired."""
         gateway, used_cookies = await self._async_ensure_session()
         url = f"{self._base_url}{path}"
         headers = self._build_api_headers(
@@ -471,7 +487,7 @@ class UnipolMoveApiClient:
                         path,
                     )
                     await self._async_ensure_session(expired=used_cookies)
-                    return await self._async_request(
+                    return await self._async_request_once(
                         method,
                         path,
                         params=params,
@@ -501,7 +517,7 @@ class UnipolMoveApiClient:
                         )
                     if raw_bytes.lstrip().startswith(b"<") and retry_on_auth:
                         await self._async_ensure_session(expired=used_cookies)
-                        return await self._async_request(
+                        return await self._async_request_once(
                             method,
                             path,
                             params=params,
@@ -523,7 +539,7 @@ class UnipolMoveApiClient:
                             path,
                         )
                         await self._async_ensure_session(expired=used_cookies)
-                        return await self._async_request(
+                        return await self._async_request_once(
                             method,
                             path,
                             params=params,
@@ -552,9 +568,10 @@ class UnipolMoveApiClient:
                         _extract_error_message(data, resp.status), status=resp.status
                     )
                 if not resp.ok:
-                    raise UnipolMoveApiError(
-                        _extract_error_message(data, resp.status), status=resp.status
-                    )
+                    msg = _extract_error_message(data, resp.status)
+                    if resp.status >= 500:
+                        msg = f"{msg} calling {path}"
+                    raise UnipolMoveApiError(msg, status=resp.status)
                 return data
         except UnipolMoveApiError:
             raise

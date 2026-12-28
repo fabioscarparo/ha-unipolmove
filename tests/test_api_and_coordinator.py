@@ -343,7 +343,7 @@ class TestUnipolMoveApiClient(unittest.TestCase):
         session = _FakeSession(
             [
                 _FakeResponse(200, SAMPLE_ENV),
-                _FakeResponse(200, {"error": "bad"}, cookies={}),
+                _FakeResponse(403, {"errorCode": 403001}, cookies={}),
             ]
         )
         client = API_MOD.UnipolMoveApiClient("user@example.com", "wrong", session)
@@ -1148,6 +1148,7 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
             ((403, {"httpCode": "403", "httpMessage": "Forbidden"}), "ApiError", 403),
             ((403, "<html>blocked</html>"), "ApiError", None),
             ((503, {}), "ApiError", None),
+            ((200, "<html>Sito in manutenzione</html>"), "ApiError", None),
         ):
             self.portal.login_error = answer
             with self.subTest(answer=answer):

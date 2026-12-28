@@ -234,9 +234,11 @@ when you remove the integration.
 | Message | What to do |
 |---|---|
 | **Invalid email or password** | Verify your credentials on [unipolmove.it](https://www.unipolmove.it/app/login). |
+| **The password is correct but expired or temporary** | Change it on [unipolmove.it](https://www.unipolmove.it/app/login), then enter the new one. |
+| **The portal answered with an error unrelated to the password** | The portal is probably down or under maintenance. Try again later. |
 | **Unable to reach the UnipolMove portal** | Check Home Assistant's internet connection and try again. |
 | **The specified contract ID could not be loaded** | Check your contract code (such as `P000000000`) in the UnipolMove portal profile. |
-| **Unexpected error** | The portal may be under maintenance or may have changed. Open an issue with diagnostics attached. |
+| **Unexpected error** | The portal may have changed. Open an issue with diagnostics attached. |
 
 ### Reporting a problem
 

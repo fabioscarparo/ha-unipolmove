@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- Recognize the maintenance page of the UnipolMove portal at sign-in. It was still reported as an invalid email or password, and Home Assistant asked for the credentials again.
+
 ## 1.0.7
 
 - Ask to sign in again only when the UnipolMove portal really refuses the email or password. Until now any HTTP 401 or 403, even from a single section during a portal outage, was reported as invalid credentials.

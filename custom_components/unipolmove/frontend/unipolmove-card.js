@@ -25,7 +25,7 @@
 (() => {
 "use strict";
 
-const VERSION = "1.0.7";
+const VERSION = "1.0.8";
 const CARD_TAG = "unipolmove-card";
 const EDITOR_TAG = "unipolmove-card-editor";
 const INTEGRATION_DOMAIN = "unipolmove";

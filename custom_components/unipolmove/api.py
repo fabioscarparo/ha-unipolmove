@@ -421,8 +421,9 @@ class UnipolMoveApiClient:
                             pass
 
                 if not mrh:
-                    raise UnipolMoveAuthError(
-                        "Login refused: the portal did not issue a session",
+                    # Wrong credentials get an error status: this is the maintenance page
+                    raise UnipolMoveApiError(
+                        "The portal did not open a session at login, it may be under maintenance",
                         status=resp.status,
                     )
 

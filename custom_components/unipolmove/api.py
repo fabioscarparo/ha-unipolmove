@@ -32,6 +32,10 @@ _MOVEMENTS_CONCURRENCY = 4
 # the seconds to wait before each new attempt
 _GATEWAY_ERROR_STATUSES = (502, 503, 504)
 _GATEWAY_RETRY_DELAYS = (1, 3)
+# Error codes the portal web app tells apart; it returns all of them with HTTP 403
+_ERROR_CODE_WRONG_CREDENTIALS = 403001
+ERROR_CODE_PASSWORD_EXPIRED = 403002
+_ERROR_CODE_SESSION_EXPIRED = 403003
 _USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -109,13 +113,16 @@ _DEVICE_TRACKING_PATH = (
 class UnipolMoveApiError(Exception):
     """Base exception for UnipolMove API errors."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, code: int | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class UnipolMoveAuthError(UnipolMoveApiError):
-    """Authentication or session failure."""
+    """The portal refused the credentials. Other refusals are plain UnipolMoveApiError."""
 
 
 class UnipolMoveConnectionError(UnipolMoveApiError):
@@ -185,10 +192,31 @@ def _extract_cookies_from_response(resp: aiohttp.ClientResponse) -> dict[str, st
     return found
 
 
+def _parse_json(raw_text: str) -> Any:
+    """Return the decoded JSON body, or the text itself when it is not JSON."""
+    if not raw_text:
+        return None
+    try:
+        return json.loads(raw_text)
+    except ValueError:
+        return raw_text
+
+
+def _extract_error_code(payload: Any) -> int | None:
+    """Return the portal's own error code from an API error body."""
+    if isinstance(payload, dict):
+        for key in ("codice", "errorCode", "code", "httpCode"):
+            try:
+                return int(payload[key])
+            except (KeyError, TypeError, ValueError):
+                continue
+    return None
+
+
 def _extract_error_message(payload: Any, status: int) -> str:
     """Extract a readable error message from an API error body."""
     if isinstance(payload, dict):
-        for key in ("message", "errorMessage", "descrizione", "detail", "error"):
+        for key in ("message", "messaggio", "errorMessage", "httpMessage", "descrizione", "detail", "error"):
             val = payload.get(key)
             if isinstance(val, str) and val.strip():
                 return val.strip()
@@ -364,21 +392,18 @@ class UnipolMoveApiClient:
                 cookies.update(_extract_cookies_from_response(resp))
                 raw_text = await resp.text()
 
-                if resp.status in (401, 403):
-                    raise UnipolMoveAuthError(
-                        "Invalid email or password", status=resp.status
-                    )
                 if not resp.ok:
-                    payload: Any = None
-                    if raw_text:
-                        try:
-                            payload = json.loads(raw_text)
-                        except ValueError:
-                            payload = None
-                    msg = _extract_error_message(payload, resp.status)
-                    if resp.status == 400:
-                        raise UnipolMoveAuthError(msg, status=resp.status)
-                    raise UnipolMoveApiError(msg, status=resp.status)
+                    payload = _parse_json(raw_text)
+                    code = _extract_error_code(payload)
+                    msg = f"Login refused: {_extract_error_message(payload, resp.status)}"
+                    if code is not None:
+                        msg = f"{msg} (code {code})"
+                    if resp.status in (400, 401) or code in (
+                        _ERROR_CODE_WRONG_CREDENTIALS,
+                        ERROR_CODE_PASSWORD_EXPIRED,
+                    ):
+                        raise UnipolMoveAuthError(msg, status=resp.status, code=code)
+                    raise UnipolMoveApiError(msg, status=resp.status, code=code)
 
                 mrh = cookies.get("MRHSession", "")
                 last_mrh = cookies.get("LastMRH_Session", "")
@@ -397,7 +422,7 @@ class UnipolMoveApiClient:
 
                 if not mrh:
                     raise UnipolMoveAuthError(
-                        "Invalid email or password (session cookies not issued)",
+                        "Login refused: the portal did not issue a session",
                         status=resp.status,
                     )
 
@@ -471,10 +496,15 @@ class UnipolMoveApiClient:
                 cookies=self._cookie_dict(),
                 timeout=timeout,
             ) as resp:
+                code: int | None = None
+                if resp.status == 403:
+                    code = _extract_error_code(_parse_json(await resp.text()))
                 should_relogin = retry_on_auth and (
                     resp.status == 401
+                    or code == _ERROR_CODE_SESSION_EXPIRED
                     or (
                         resp.status == 403
+                        and code in (None, 403)  # no reason given
                         and retry_on_403
                         and (time.monotonic() - self._last_login_monotonic) > 60.0
                     )
@@ -508,8 +538,6 @@ class UnipolMoveApiClient:
                     raw_bytes = await resp.read()
                     if resp.status == 404:
                         raise UnipolMoveNotFoundError("Requested document not found", status=404)
-                    if resp.status in (401, 403):
-                        raise UnipolMoveAuthError("Session expired or unauthorized", status=resp.status)
                     if not resp.ok:
                         raise UnipolMoveApiError(
                             f"Document request failed with status {resp.status}",
@@ -550,28 +578,21 @@ class UnipolMoveApiClient:
                             expect_bytes=expect_bytes,
                             retry_on_auth=False,
                         )
-                    raise UnipolMoveAuthError("UnipolMove session expired", status=401)
+                    raise UnipolMoveApiError(
+                        f"The portal asked to sign in again right after a login calling {path}",
+                        status=401,
+                    )
 
-                data: Any = None
-                if raw_text:
-                    try:
-                        data = json.loads(raw_text)
-                    except ValueError:
-                        data = raw_text
-
+                data = _parse_json(raw_text)
                 if resp.status == 404:
                     raise UnipolMoveNotFoundError(
                         _extract_error_message(data, 404), status=404
                     )
-                if resp.status in (401, 403):
-                    raise UnipolMoveAuthError(
-                        _extract_error_message(data, resp.status), status=resp.status
-                    )
                 if not resp.ok:
                     msg = _extract_error_message(data, resp.status)
-                    if resp.status >= 500:
+                    if resp.status in (401, 403) or resp.status >= 500:
                         msg = f"{msg} calling {path}"
-                    raise UnipolMoveApiError(msg, status=resp.status)
+                    raise UnipolMoveApiError(msg, status=resp.status, code=code)
                 return data
         except UnipolMoveApiError:
             raise

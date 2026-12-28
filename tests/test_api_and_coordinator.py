@@ -989,8 +989,10 @@ class _PortalSession:
         self.valid: set[str] = set()
         self.logins = 0
         self.password_ok = True
+        self.login_error: tuple[int, Any] = (403, {"errorCode": 403001, "errorMessage": "Authentication_Failed"})
         self.errors: dict[str, int] = {}
         self.failures_left: int | None = None  # None: `errors` never stop
+        self.once: _FakeResponse | None = None  # answer to the next request only
         self.started: list[str] = []
         self.started_before_first_answer = 0
         self.cookie_jar = None
@@ -1001,7 +1003,7 @@ class _PortalSession:
     def post(self, url: str, **_kwargs: Any) -> _FakeResponse:
         self.logins += 1
         if not self.password_ok:
-            return _FakeResponse(401, {})
+            return _FakeResponse(*self.login_error)
         sid = f"s{self.logins}"
         self.valid.add(sid)
         return _FakeResponse(200, {}, cookies={"MRHSession": sid, "LastMRH_Session": "x"})
@@ -1025,6 +1027,9 @@ class _PortalSession:
     def _answer(self, url: str, sid: str) -> _FakeResponse:
         if sid not in self.valid:
             return _FakeResponse(200, "<html>login</html>", url="https://www.unipolmove.it/app/login")
+        if self.once is not None:
+            answer, self.once = self.once, None
+            return answer
         for fragment, status in self.errors.items():
             if fragment in url and self.failures_left != 0:
                 if self.failures_left is not None:
@@ -1133,6 +1138,55 @@ class TestSessionExpiryAndPartialData(unittest.TestCase):
         self.assertEqual(self._update().unavailable_sections, [])
         self.portal.errors = {"fatture": 403}
         self.assertEqual(self._update().unavailable_sections, ["invoices"])
+
+    def test_only_a_refused_password_asks_to_sign_in_again(self) -> None:
+        self.portal.password_ok = False
+        for answer, error, code in (
+            ((403, {"errorCode": 403001, "errorMessage": "Authentication_Failed"}), "AuthError", 403001),
+            ((403, {"errorCode": "403002", "errorMessage": "Password is expired"}), "AuthError", 403002),
+            ((401, {}), "AuthError", None),
+            ((403, {"httpCode": "403", "httpMessage": "Forbidden"}), "ApiError", 403),
+            ((403, "<html>blocked</html>"), "ApiError", None),
+            ((503, {}), "ApiError", None),
+        ):
+            self.portal.login_error = answer
+            with self.subTest(answer=answer):
+                with self.assertRaises(API_MOD.UnipolMoveApiError) as ctx:
+                    asyncio.run(self.coord.api.async_login())
+                self.assertEqual(type(ctx.exception).__name__, f"UnipolMove{error}")
+                self.assertEqual(ctx.exception.code, code)
+                expected = COORD_MOD.ConfigEntryAuthFailed if error == "AuthError" else COORD_MOD.UpdateFailed
+                with self.assertRaises(expected):
+                    self._update()
+
+    def test_refusal_after_a_good_login_is_not_a_wrong_password(self) -> None:
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.portal.errors = {"/profilo": status}
+                with self.assertRaises(COORD_MOD.UpdateFailed):
+                    self._update()
+                self.portal.errors = {"/movimenti": status}
+                self.assertIn("movements", self._update().unavailable_sections)
+
+    def test_403_renews_the_session_only_when_it_expired(self) -> None:
+        self._update()
+        api = self.coord.api
+        for body, logins in (
+            ({"errorCode": 403003}, 1),
+            ({"httpCode": "403", "httpMessage": "Forbidden"}, 1),
+            ({}, 1),
+            ({"errorCode": 403999}, 0),
+        ):
+            with self.subTest(body=body):
+                api._last_login_monotonic = -1000.0
+                self.portal.once = _FakeResponse(403, body)
+                before = self.portal.logins
+                try:
+                    asyncio.run(api.async_get_contract_details("P1"))
+                    self.assertEqual(logins, 1)
+                except API_MOD.UnipolMoveApiError as err:
+                    self.assertEqual((logins, err.code), (0, 403999))
+                self.assertEqual(self.portal.logins - before, logins)
 
     def test_only_a_session_left_from_the_last_poll_is_checked_first(self) -> None:
         self._update()

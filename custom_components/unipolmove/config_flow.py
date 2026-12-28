@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import (
+    ERROR_CODE_PASSWORD_EXPIRED,
     UnipolMoveApiClient,
     UnipolMoveApiError,
     UnipolMoveAuthError,
@@ -68,6 +69,12 @@ def _credentials_schema(default_username: str = "") -> vol.Schema:
             ),
         }
     )
+
+
+def _credentials_error(err: UnipolMoveAuthError) -> str:
+    """Log why the portal refused the credentials and return the matching form error."""
+    _LOGGER.warning("UnipolMove: %s", err)
+    return "password_expired" if err.code == ERROR_CODE_PASSWORD_EXPIRED else "invalid_auth"
 
 
 def _format_contract_label(contract: dict[str, Any]) -> str:
@@ -118,15 +125,15 @@ class UnipolMoveConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await client.async_login()
             contracts = await client.async_get_contracts()
-        except UnipolMoveAuthError:
-            errors["base"] = "invalid_auth"
+        except UnipolMoveAuthError as err:
+            errors["base"] = _credentials_error(err)
             return [], errors
         except UnipolMoveConnectionError:
             errors["base"] = "cannot_connect"
             return [], errors
         except UnipolMoveApiError as err:
             _LOGGER.error("UnipolMove API error during config flow: %s", err)
-            errors["base"] = "unknown"
+            errors["base"] = "portal_error"
             return [], errors
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Unexpected error during UnipolMove config flow")
@@ -156,8 +163,8 @@ class UnipolMoveConfigFlow(ConfigFlow, domain=DOMAIN):
             details = await client.async_get_contract_details(contract_id)
             if not details:
                 errors["base"] = "invalid_contract"
-        except UnipolMoveAuthError:
-            errors["base"] = "invalid_auth"
+        except UnipolMoveAuthError as err:
+            errors["base"] = _credentials_error(err)
         except UnipolMoveConnectionError:
             errors["base"] = "cannot_connect"
         except UnipolMoveApiError:

@@ -30,11 +30,16 @@ IBM API Connect headers (`headers_us`, `headers_ut_prv`, and
 Authentication submits credentials via `POST /login`
 (`application/x-www-form-urlencoded`) and captures the `MRHSession` and
 `LastMRH_Session` cookies in memory inside a dedicated per-entry cookie jar.
-When any API call returns HTTP 401/403 or triggers an F5 APM session redirect
-to `/my.policy` or `/app/login`, the client re-authenticates once under an
-`asyncio.Lock` and retries the request. Persistent credential failures raise
-`UnipolMoveAuthError`, triggering Home Assistant's native re-authentication
-flow.
+When an API call reports an expired session (HTTP 401, HTTP 403 with code
+`403003` or with no specific code, or an F5 APM redirect to `/my.policy` or
+`/app/login`), the client re-authenticates once under an `asyncio.Lock` and
+retries the request.
+
+The portal answers HTTP 403 for many reasons, told apart by the code in the
+body. Only a login refused because of the credentials (`403001` wrong, `403002`
+expired password) raises `UnipolMoveAuthError`, triggering Home Assistant's
+native re-authentication flow. Everything else is an `UnipolMoveApiError`: the
+update is repeated later.
 
 ### Startup
 

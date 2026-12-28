@@ -35,6 +35,8 @@
     "error": {
       "cannot_connect": "Impossibile contattare il portale UnipolMove. Verifica la connessione internet e riprova.",
       "invalid_auth": "Email o password non validi.",
+      "password_expired": "La password è corretta ma è scaduta o temporanea. Cambiala sul sito UnipolMove, poi inserisci qui quella nuova.",
+      "portal_error": "Il portale UnipolMove ha risposto con un errore, non legato alla password. Riprova più tardi; il dettaglio è nel registro di Home Assistant.",
       "invalid_contract": "Impossibile caricare il codice contratto indicato per questo account.",
       "unknown": "Errore imprevisto durante la connessione a UnipolMove."
     },

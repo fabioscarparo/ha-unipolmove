@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.7
+
+- Ask to sign in again only when the UnipolMove portal really refuses the email or password. Until now any HTTP 401 or 403, even from a single section during a portal outage, was reported as invalid credentials.
+- Tell an expired or temporary password, to be changed on the UnipolMove website, apart from a wrong one, and show portal errors as such in the sign-in form. The reason given by the portal is written to the log.
+
 ## 1.0.6
 
 - Keep working when only the movements service of the UnipolMove portal is down: balances, invoices, contract, and devices stay up to date, and only the spend, transit, and last movement sensors become unavailable. Until now a failing movements request blocked the whole integration, setup included.
